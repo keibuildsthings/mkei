@@ -1,5 +1,14 @@
 # Handoff
 
+## Current standing — v4.0.1 (2026-11-19)
+
+- Published [GitHub Release v4.0.1](https://github.com/heyimnotkei/mkei/releases/tag/v4.0.1), tagged from app/release commit `72d1ce5`. Assets: `MKei.4.0.1.Setup.exe`, `MKei.4.0.1.exe`, and `THIRD-PARTY-NOTICES.txt`.
+- Fixes v4.0.0's per-user-only installer: setup now installs to Program Files, creates an all-users Start-menu shortcut, registers an HKLM uninstall entry for Windows Installed Apps/Revo, and installs a working uninstaller. It migrates the installing user's previous app copy and shortcut; user settings stay in their profile.
+- `CHANGELOG.md` documents the patch and was included in the release commit before it was pushed. README and release notes link the full credits and third-party terms prominently.
+- Verification: Release win-x64 publish succeeded; app `--selfcheck` passed; all installer PowerShell files parsed; IExpress package extracted; SHA-256 matched the app, setup script, uninstaller, VB-CABLE Pack 46 archive, and notices. NuGet emitted only `NU1900` because its vulnerability-data endpoint was unreachable. The VB-CABLE installer was not executed and no driver/reboot was performed.
+- Users currently on v4.0.0 must run the v4.0.1 Setup to move the app to Program Files and make it searchable/listed. If VB-CABLE is already installed, they can choose **No** in the setup driver's prompt.
+- GitHub collaborators verified after publication: `heyimnotkei` only. No Claude or GPT collaborator was added.
+
 ## Project layout change (2026-11-19)
 
 - The original `MKei` folder (v3.1.1, commit `ec36e2a`, 673 files, 1.88 GB) is archived as **`legacy versions/MKei 3.1.1 (original, ec36e2a).zip`** (675 MB, made with 7-Zip). It passed 7-Zip's integrity test and matched the original exactly (673 files, 1,882,960,596 bytes, `.git` history included). The uncompressed original was then sent to the **Recycle Bin**, not permanently deleted.
