@@ -40,6 +40,7 @@ namespace MKei
         };
 
         private const string SettingsKey = @"Software\MKei";
+        private static string AppVersion => typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "unknown";
 
         private readonly MMDeviceEnumerator _enumerator = new();
         private readonly Dictionary<uint, SourcePipeline> _pipelines = new();
@@ -1341,6 +1342,8 @@ namespace MKei
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(CreateThemeMenu());
             menu.Items.Add(CreateMascotMenu());
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripLabel($"Version {AppVersion}") { ForeColor = Theme.InkFaint });
             menu.Opening += (_, _) =>
             {
                 minimize.Checked = _minimizeToTray;

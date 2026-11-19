@@ -38,6 +38,7 @@ Microphone settings and routing are saved per microphone, and routed mics come b
 - **All off / Turn on** (left column, or **Processing off** in the tray menu) stops all processing at once, and turning it back on restores what was running.
 - MKei remembers each app's layout, EQ, pitch and volume, and re-applies them automatically when the app plays again, even while MKei is in the tray.
 - **Settings → Start with Windows** (off by default) starts MKei in the tray when you sign in.
+- The Settings menu shows the version of the running app.
 - Settings are stored in the registry under `HKCU\Software\MKei`, so they carry over when you update to a new build.
 
 ## Themes

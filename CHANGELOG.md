@@ -9,6 +9,7 @@
 - Registers MKei in Windows Installed Apps and Revo Uninstaller, with a working uninstaller.
 - Migrates the previous per-user install and shortcut when upgrading.
 - Preserves per-user settings, themes, and mascot uploads when uninstalling.
+- Shows the running app's version at the bottom of the Settings menu.
 
 ### Release
 

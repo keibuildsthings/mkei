@@ -12,5 +12,6 @@ This patch makes MKei install like a standard Windows application.
 - Adds the standard Windows uninstall registry entry, visible in Installed Apps and Revo Uninstaller.
 - Removes the previous per-user program copy and shortcut during upgrade.
 - Uninstall removes MKei, its shared shortcut, and its uninstall entry. Per-user preferences, themes, and mascot uploads are retained.
+- The Settings menu shows the version of the running app.
 
 The setup still bundles VB-CABLE Driver Pack 46. Optional Hi-Fi Cable remains a separate official download. Full art credits, third-party licenses, and restrictions remain in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) and the installer's notice screen.
