@@ -5,6 +5,7 @@ $project = [xml](Get-Content -Raw (Join-Path $root 'MKei.csproj'))
 $version = $project.Project.PropertyGroup.Version
 $exe = Join-Path $root "releases\MKei $version.exe"
 $driver = Join-Path $PSScriptRoot 'drivers\VBCABLE_Driver_Pack46.zip'
+$uninstaller = Join-Path $PSScriptRoot 'Uninstall.ps1'
 $expectedDriverHash = 'BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90'
 $iexpress = Join-Path $env:WINDIR 'System32\iexpress.exe'
 $stage = Join-Path $root "obj\setup-stage-$version"
@@ -14,6 +15,7 @@ $releaseSetup = Join-Path $root "releases\MKei $version Setup.exe"
 if (-not (Test-Path $exe)) { throw "Build the versioned app first: $exe" }
 if ((Get-Item $exe).VersionInfo.FileVersion -notlike "$version.*") { throw "The app executable is not version $version." }
 if (-not (Test-Path $driver)) { throw "Required driver package is missing: $driver" }
+if (-not (Test-Path $uninstaller)) { throw "Uninstaller script is missing: $uninstaller" }
 if ((Get-FileHash -Algorithm SHA256 $driver).Hash -ne $expectedDriverHash) { throw 'The VB-CABLE package hash does not match the official Pack 46 archive.' }
 if (-not (Test-Path $iexpress)) { throw 'Windows IExpress is required to build the setup executable.' }
 
@@ -25,6 +27,7 @@ Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'MKei.exe')
 Copy-Item -LiteralPath (Join-Path $root 'THIRD-PARTY-NOTICES.txt') -Destination $stage
 Copy-Item -LiteralPath $driver -Destination $stage
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Setup.ps1') -Destination $stage
+Copy-Item -LiteralPath $uninstaller -Destination $stage
 
 $sed = @"
 [Version]
@@ -63,6 +66,7 @@ FILE0="MKei.exe"
 FILE1="THIRD-PARTY-NOTICES.txt"
 FILE2="VBCABLE_Driver_Pack46.zip"
 FILE3="Setup.ps1"
+FILE4="Uninstall.ps1"
 [SourceFiles]
 SourceFiles0=$shortStage
 [SourceFiles0]
@@ -70,6 +74,7 @@ SourceFiles0=$shortStage
 %FILE1%=
 %FILE2%=
 %FILE3%=
+%FILE4%=
 "@
 $sedPath = Join-Path $stage 'MKeiSetup.sed'
 Set-Content -LiteralPath $sedPath -Value $sed -Encoding ascii

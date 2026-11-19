@@ -93,7 +93,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 VB-CABLE Driver Pack 46 - https://vb-audio.com/Cable/
-Included as-is in the MKei 4.0.0 Setup package under VB-Audio's published
+Included as-is in the MKei Setup package under VB-Audio's published
 distribution terms: https://vb-audio.com/Services/licensing.htm
 VB-CABLE is VB-Audio donationware. Its origin is www.vb-cable.com. Donations
 or license purchases are welcome if you find it useful. The driver is not part
