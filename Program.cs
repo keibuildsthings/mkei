@@ -16,6 +16,10 @@ namespace MKei
                 SourcePipeline.SelfCheck(); // Trace.Assert fails loudly if the mapping or EQ bypass breaks
                 MicEffects.SelfCheck();     // mic chain passthrough, volume, RNNoise loads + framing, echo
                 Theme.SelfCheck();          // built-in themes parse, embedded art loads, partial themes cascade
+                System.Diagnostics.Trace.Assert(MainForm.IsNewerRelease("v4.0.2", new Version(4, 0, 1, 0)) &&
+                    !MainForm.IsNewerRelease("v4.0.1", new Version(4, 0, 1, 0)) &&
+                    !MainForm.IsNewerRelease("v3.9.9", new Version(4, 0, 1, 0)) &&
+                    !MainForm.IsNewerRelease("nightly", new Version(4, 0, 1, 0)), "update version compare");
                 return 0;
             }
 

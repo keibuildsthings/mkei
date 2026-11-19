@@ -31,7 +31,11 @@ $uninstallKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MKei'
 
 try {
     $oldAppProcess = Get-Process -Name MKei -ErrorAction SilentlyContinue | Where-Object { $_.Path -in @((Join-Path $target 'MKei.exe'), (Join-Path $legacyTarget 'MKei.exe')) }
-    if ($oldAppProcess) { throw 'Close MKei before installing this update, then run setup again.' }
+    if ($oldAppProcess) {
+        # MKei's own "Update now" closes MKei right after starting setup, so give it a moment to exit.
+        $oldAppProcess | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue
+        if ($oldAppProcess | Where-Object { -not $_.HasExited }) { throw 'Close MKei before installing this update, then run setup again.' }
+    }
 
     $installDriver = [System.Windows.Forms.MessageBox]::Show(
         "MKei $version is ready to install for all users under Program Files.`n`nThe bundled driver is VB-Audio VB-CABLE, a separate donationware product. Its credits and terms are displayed before this installer and will be installed beside MKei.`n`nInstall VB-CABLE now? Choose Yes to open the signed VB-Audio driver installer, No to install MKei without the driver, or Cancel to stop.",

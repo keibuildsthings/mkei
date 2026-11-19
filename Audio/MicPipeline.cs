@@ -283,7 +283,7 @@ namespace MKei
         public void SetRouted(MMDevice? virtualMicInput)
         {
             var old = _cable;
-            _cable = virtualMicInput == null ? null : new Output(virtualMicInput);
+            _cable = virtualMicInput == null ? null : new Output(virtualMicInput, exclusive: true);
             old?.Dispose();
         }
 
@@ -355,8 +355,24 @@ namespace MKei
             };
             private readonly WasapiOut _out;
 
-            public Output(MMDevice device)
+            public Output(MMDevice device, bool exclusive = false)
             {
+                // Screen-share audio (Discord Go Live, OBS) records every shared-mode stream on the PC, whatever device it
+                // plays to, so a shared stream into the virtual mic made viewers hear the mic twice. Exclusive-mode streams
+                // skip the Windows mixer and aren't captured. Exclusive has no resampler, so it's used only at our rate.
+                if (exclusive && device.AudioClient.MixFormat.SampleRate == MicEffects.Rate)
+                {
+                    try
+                    {
+                        _out = new WasapiOut(device, AudioClientShareMode.Exclusive, true, 20);
+                        _out.Init(new MonoToStereoSampleProvider(Buffer.ToSampleProvider()).ToWaveProvider16());
+                        _out.Play();
+                        return;
+                    }
+                    // ponytail: falls back to shared (stream hears the mic twice again) if another app holds the cable
+                    // or exclusive control is turned off for it; surface this in the mic card if it shows up in practice
+                    catch { _out?.Dispose(); }
+                }
                 _out = new WasapiOut(device, AudioClientShareMode.Shared, true, 20);
                 _out.Init(new MonoToStereoSampleProvider(Buffer.ToSampleProvider()));
                 _out.Play();

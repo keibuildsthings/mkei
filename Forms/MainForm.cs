@@ -5,6 +5,9 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using NAudio.CoreAudioApi;
@@ -1343,6 +1346,7 @@ namespace MKei
             menu.Items.Add(CreateThemeMenu());
             menu.Items.Add(CreateMascotMenu());
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Check for updates…", null, (_, _) => CheckForUpdates());
             menu.Items.Add(new ToolStripLabel($"Version {AppVersion}") { ForeColor = Theme.InkFaint });
             menu.Opening += (_, _) =>
             {
@@ -1351,6 +1355,109 @@ namespace MKei
                 autostart.Checked = IsAutostartOn();
             };
             return menu;
+        }
+
+        // ---------------- Updates ----------------
+        // Asks GitHub for the latest release; if it's newer, offers to download its Setup exe, run it and close MKei.
+
+        private const string RepoUrl = "https://github.com/heyimnotkei/mkei";
+        private static readonly HttpClient Http = new() { DefaultRequestHeaders = { { "User-Agent", "MKei-update-check" } } };
+
+        /// <summary>True when a release tag like "v4.1.0" is newer than <paramref name="current"/> (compared as major.minor.build).</summary>
+        internal static bool IsNewerRelease(string tag, Version current)
+        {
+            static Version Three(Version v) => new(v.Major, v.Minor, Math.Max(v.Build, 0));
+            return Version.TryParse(tag.TrimStart('v', 'V'), out var latest) && Three(latest) > Three(current);
+        }
+
+        private async void CheckForUpdates()
+        {
+            string tag, setupUrl;
+            try
+            {
+                using var doc = JsonDocument.Parse(await Http.GetStringAsync("https://api.github.com/repos/heyimnotkei/mkei/releases/latest"));
+                tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
+                setupUrl = doc.RootElement.GetProperty("assets").EnumerateArray()
+                    .Select(a => a.GetProperty("browser_download_url").GetString() ?? "")
+                    .FirstOrDefault(u => u.EndsWith("Setup.exe", StringComparison.OrdinalIgnoreCase)) ?? "";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"Couldn't check GitHub for updates.\n\n{ex.Message}", "Check for updates");
+                return;
+            }
+
+            if (!IsNewerRelease(tag, typeof(MainForm).Assembly.GetName().Version ?? new Version(0, 0)))
+            {
+                MessageBox.Show(this, $"You're on the latest version ({AppVersion}).", "Check for updates");
+                return;
+            }
+
+            var update = new TaskDialogButton("Update now") { AllowCloseDialog = false, Enabled = setupUrl != "" };
+            var notNow = new TaskDialogButton("Not now");
+            var page = new TaskDialogPage
+            {
+                Caption = "Check for updates",
+                Heading = $"MKei {tag.TrimStart('v', 'V')} is available",
+                Text = $"You have {AppVersion}. Update now downloads the installer, runs it and closes MKei. Your settings are kept." +
+                       $"\n\n<a href=\"{RepoUrl}\">{RepoUrl}</a>",
+                EnableLinks = true,
+                Buttons = { update, notNow },
+            };
+            page.LinkClicked += (_, e) => Process.Start(new ProcessStartInfo(e.LinkHref) { UseShellExecute = true });
+
+            string? installer = null;
+            var cancel = new CancellationTokenSource(); // not disposed: a cancelled download may still touch its token
+            update.Click += async (_, _) =>
+            {
+                update.Enabled = false;
+                try
+                {
+                    string path = Path.Combine(Path.GetTempPath(), "MKei update", Path.GetFileName(new Uri(setupUrl).LocalPath));
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    using var response = await Http.GetAsync(setupUrl, HttpCompletionOption.ResponseHeadersRead, cancel.Token);
+                    response.EnsureSuccessStatusCode();
+                    long total = response.Content.Headers.ContentLength ?? 0, done = 0;
+                    int shown = -1;
+                    await using (var source = await response.Content.ReadAsStreamAsync(cancel.Token))
+                    await using (var file = File.Create(path))
+                    {
+                        var buffer = new byte[81920];
+                        for (int n; (n = await source.ReadAsync(buffer, cancel.Token)) > 0;)
+                        {
+                            await file.WriteAsync(buffer.AsMemory(0, n), cancel.Token);
+                            done += n;
+                            int percent = total > 0 ? (int)(done * 100 / total) : 0;
+                            if (percent != shown) page.Text = $"Downloading the installer… {shown = percent}%";
+                        }
+                    }
+                    installer = path;
+                    notNow.PerformClick(); // closes the dialog; the installer starts below
+                }
+                catch (OperationCanceledException) { } // dialog closed mid-download
+                catch (Exception ex)
+                {
+                    page.Text = $"The download failed: {ex.Message}\n\n<a href=\"{RepoUrl}/releases/latest\">Download it from GitHub instead</a>";
+                    update.Enabled = true;
+                }
+            };
+
+            TaskDialog.ShowDialog(this, page);
+            cancel.Cancel();
+            if (installer == null) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo(installer) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Couldn't start the installer");
+                return;
+            }
+            // Same exit as a theme restart: hands every app back its normal output so setup can replace the exe.
+            _actuallyClosing = true;
+            _trayIcon!.Visible = false;
+            Close();
         }
 
         // ---------------- Autostart ----------------
