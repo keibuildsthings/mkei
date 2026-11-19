@@ -2,10 +2,10 @@
 
 ## Current standing — v4.0.1 (2026-11-19)
 
-- Published [GitHub Release v4.0.1](https://github.com/heyimnotkei/mkei/releases/tag/v4.0.1), tagged from app/release commit `72d1ce5`. Assets: `MKei.4.0.1.Setup.exe`, `MKei.4.0.1.exe`, and `THIRD-PARTY-NOTICES.txt`.
+- Published [GitHub Release v4.0.1](https://github.com/heyimnotkei/mkei/releases/tag/v4.0.1), now tagged from app/release commit `465fd4a`. The existing v4.0.1 release was refreshed in place; no version bump. Assets: `MKei.4.0.1.Setup.exe`, `MKei.4.0.1.exe`, and `THIRD-PARTY-NOTICES.txt`.
 - Fixes v4.0.0's per-user-only installer: setup now installs to Program Files, creates an all-users Start-menu shortcut, registers an HKLM uninstall entry for Windows Installed Apps/Revo, and installs a working uninstaller. It migrates the installing user's previous app copy and shortcut; user settings stay in their profile.
-- `CHANGELOG.md` documents the patch and was included in the release commit before it was pushed. README and release notes link the full credits and third-party terms prominently.
-- Verification: Release win-x64 publish succeeded; app `--selfcheck` passed; all installer PowerShell files parsed; IExpress package extracted; SHA-256 matched the app, setup script, uninstaller, VB-CABLE Pack 46 archive, and notices. NuGet emitted only `NU1900` because its vulnerability-data endpoint was unreachable. The VB-CABLE installer was not executed and no driver/reboot was performed.
+- The Settings menu now shows the running app's version from assembly metadata (`4.0.1`); project and release versions remain unchanged. `CHANGELOG.md`, README, and release notes document the label and retain prominent credits/third-party links.
+- Verification: Release win-x64 publish succeeded; app `--selfcheck` passed; all installer PowerShell files parsed; IExpress package extracted; SHA-256 matched the app, setup script, uninstaller, VB-CABLE Pack 46 archive, and notices. NuGet emitted only `NU1900` because its vulnerability-data endpoint was unreachable. The VB-CABLE installer was not executed and no driver/reboot was performed. An initial extraction check used an unquoted path containing spaces and produced a command-line error; the corrected extraction passed with all payload hashes matching.
 - Users currently on v4.0.0 must run the v4.0.1 Setup to move the app to Program Files and make it searchable/listed. If VB-CABLE is already installed, they can choose **No** in the setup driver's prompt.
 - GitHub collaborators verified after publication: `heyimnotkei` only. No Claude or GPT collaborator was added.
 
