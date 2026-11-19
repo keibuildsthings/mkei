@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
@@ -8,51 +9,62 @@ namespace MKei
     internal static class Program
     {
         [STAThread]
-        static void Main()
+        static int Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "--selfcheck")
+            {
+                SourcePipeline.SelfCheck(); // Trace.Assert fails loudly if the mapping or EQ bypass breaks
+                MicEffects.SelfCheck();     // mic chain passthrough, volume, RNNoise loads + framing, echo
+                Theme.SelfCheck();          // built-in themes parse, embedded art loads, partial themes cascade
+                return 0;
+            }
+
+            // Restarted by a theme change: wait for the old copy to finish exiting first.
+            int after = Array.IndexOf(args, "--after");
+            if (after >= 0 && after + 1 < args.Length && int.TryParse(args[after + 1], out int oldPid))
+            {
+                try { System.Diagnostics.Process.GetProcessById(oldPid).WaitForExit(15000); }
+                catch { } // already gone
+            }
+
             using var mutex = new System.Threading.Mutex(true, @"Local\MKei.SingleInstance", out bool isFirstInstance);
             if (!isFirstInstance)
             {
                 ActivateRunningInstance();
-                return;
+                return 0;
             }
 
             ApplicationConfiguration.Initialize();
+            if (Theme.LoadSaved() is string themeError)
+                MessageBox.Show(themeError, "Theme");
             try
             {
-                Application.Run(new MainForm());
+                Application.Run(new MainForm(startInTray: args.Contains("--tray")));
             }
             finally
             {
                 mutex.ReleaseMutex();
             }
+            return 0;
         }
 
         private static void ActivateRunningInstance()
         {
             IntPtr mainWindow = IntPtr.Zero;
-            IntPtr routerWindow = IntPtr.Zero;
             EnumWindows((window, _) =>
             {
                 var title = new StringBuilder(256);
                 GetWindowText(window, title, title.Capacity);
-                if (title.ToString() == "Current Apps")
-                {
-                    routerWindow = window;
-                    return false;
-                }
-
-                if (title.ToString() == "MKei")
-                    mainWindow = window;
-                return true;
+                if (title.ToString() != "MKei") return true;
+                mainWindow = window;
+                return false;
             }, IntPtr.Zero);
 
-            var windowToActivate = routerWindow != IntPtr.Zero ? routerWindow : mainWindow;
-            if (windowToActivate == IntPtr.Zero)
+            if (mainWindow == IntPtr.Zero)
                 return;
 
-            ShowWindow(windowToActivate, 9); // SW_RESTORE
-            SetForegroundWindow(windowToActivate);
+            ShowWindow(mainWindow, 9); // SW_RESTORE
+            SetForegroundWindow(mainWindow);
         }
 
         private delegate bool EnumWindowsProc(IntPtr window, IntPtr lParam);

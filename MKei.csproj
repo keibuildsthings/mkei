@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
@@ -6,10 +6,16 @@
     <Nullable>enable</Nullable>
     <ApplicationIcon>Assets\mono.ico</ApplicationIcon>
     <AssemblyName>MKei</AssemblyName>
-    <Version>3.1.1</Version>
+    <Version>4.0.0</Version>
     <RootNamespace>MKei</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="YellowDogMan.RRNoise.NET" Version="0.1.9" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Built-in themes and mascot art, embedded so the single-file exe needs nothing beside it -->
+    <EmbeddedResource Include="Assets\Themes\*.css" LogicalName="themes/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\Art\*.png" LogicalName="art/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

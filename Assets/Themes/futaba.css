@@ -1,0 +1,45 @@
+/*
+  MKei theme: Futaba (the default)
+
+  Colours from Futaba Channel (2chan.net), the Japanese imageboard behind the
+  early-2000s anime-forum look: cream paper, pink-beige posts, peach form
+  headers, maroon text and the green of a poster's name.
+
+  How theme files work
+  - MKei reads only the --variables below; selectors and other CSS are ignored.
+  - Any variable you leave out keeps this theme's value.
+  - Colours: #rgb, #rrggbb, or a colour name (e.g. navy).
+  - Images: url("file.png") next to your theme file, url("builtin:Hyou-chan.png")
+    for MKei's own art, or none.
+  - Import with Settings > Theme > Import theme file... (MKei restarts to apply it).
+*/
+:root {
+  --paper: #FFFFEE;          /* window background */
+  --post: #F0E0D6;           /* cards, list rows, editor panels */
+  --post-edge: #D9BFB7;      /* 1px borders and dividers */
+  --sidebar: #F0E0D6;        /* left navigation column */
+
+  --ink: #800000;            /* main text */
+  --ink-muted: #8A5A54;      /* secondary text */
+  --ink-faint: #B39890;      /* hints, idle states */
+
+  --accent: #800000;         /* filled buttons, active tab, slider fill */
+  --accent-dark: #5C0000;    /* filled buttons while pressed */
+  --accent-ink: #FFFFEE;     /* text on filled buttons */
+  --accent-tint: #EEAA88;    /* selected list row */
+  --good: #117743;           /* "processing" and "routed" states, level meters */
+  --track: #D9BFB7;          /* empty part of sliders and meters */
+
+  --bar: #EEAA88;            /* section header bars */
+  --bar-ink: #800000;        /* section header text */
+
+  --font: "Tahoma";
+  --font-size: 9;            /* points; headings and titles scale from this */
+  --radius: 0;               /* card corners, px */
+  --button-radius: 0;        /* button corners, px (999 = pill) */
+
+  --mascot-apps: url("Hyou-chan.png");
+  --mascot-apps-credit: "Hyou-chan by Brianna Floss (CC BY 3.0)";
+  --mascot-mics: url("Kasane_Teto_official_Sen.png");   /* Microphones page; leave out to reuse --mascot-apps */
+  --mascot-mics-credit: "Kasane Teto (c) TWINDRILL, official illustration by 線 (PCL)";
+}

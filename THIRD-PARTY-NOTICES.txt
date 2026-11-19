@@ -1,0 +1,155 @@
+IMPORTANT: Read the credits and terms below before installing or redistributing
+MKei. The bundled VB-CABLE driver remains VB-Audio software and donationware;
+MKei is not affiliated with VB-Audio. Kasane Teto art is limited to the
+non-commercial terms stated below.
+
+MKei includes the following third-party art and software.
+
+================================================================================
+ARTWORK
+All art in MKei is hand-drawn by human artists. No AI-generated art is used.
+Each piece's own license or terms are listed with it below.
+================================================================================
+
+Hyou-chan
+  File:    Hyou-chan.png (MKei: Assets/Art/Hyou-chan.png)
+  Artist:  Brianna Floss, designed as the mascot of FITcon 2008; uploaded to
+           Wikipedia by Keiyume on 18 March 2008, moved to Commons by Hyju
+  Source:  https://commons.wikimedia.org/wiki/File:Hyou-chan.png
+  License: CC BY 3.0 Unported - https://creativecommons.org/licenses/by/3.0/
+           (also offered under GFDL 1.2+)
+  Changes: none to the file; MKei scales it down and draws a frame around it
+           when displaying it.
+  Used as: the mascot on the Apps page (Futaba, Nocturne and Sakura themes).
+
+Kasane Teto (重音テト) - official illustration
+  File:    Kasane_Teto_official_Sen.png (MKei: Assets/Art/Kasane_Teto_official_Sen.png)
+  Artist:  線 (Sen), the character's visual designer. Official illustration
+           "重音テト 公式イラスト".
+  Character: Kasane Teto (重音テト) (c) TWINDRILL. https://kasaneteto.jp/
+  Official source: https://kasaneteto.jp/illust-logo/
+           (official file: official_illust_teto_new.png)
+  Terms:   Used under the Piapro Character License (PCL) with TWINDRILL's
+           Kasane Teto supplement, and the official site's terms for its
+           distributed illustrations: "ガイドラインの範囲内でご自由にお使いください"
+           ("feel free to use within the guidelines").
+           https://kasaneteto.jp/guideline/character.html
+           MKei is free, non-commercial software. Commercial use of Teto
+           requires contacting the rights holders (Crypton Future Media's
+           commercial desk or TWINDRILL); this permission does not extend to
+           selling MKei or using the art in a commercial product.
+  Changes: converted from WebP to PNG without other edits; MKei scales it
+           down when displaying it.
+  Used as: the mascot on the Microphones page (Futaba, Nocturne and Sakura themes).
+  Note:    Kasane Teto is not covered by an open-source/Creative Commons
+           license. Unlike the other art here, it may not be reused outside
+           the terms above.
+
+The Futaba theme's colours are a tribute to Futaba Channel (2chan.net), the
+Japanese imageboard behind the early-2000s anime-forum look. No Futaba
+Channel images, logos or code are used.
+
+A mascot you upload under Settings > Mascot is your own responsibility to
+license and credit; it is stored only on your PC.
+
+================================================================================
+RNNoise (noise suppression) - https://github.com/xiph/rnnoise
+Shipped as the native rnnoise.dll from the YellowDogMan.RRNoise.NET package.
+License: BSD-3-Clause
+================================================================================
+
+Copyright (c) 2007-2017, 2024 Jean-Marc Valin
+Copyright (c) 2023 Amazon
+Copyright (c) 2017, Mozilla
+Copyright (c) 2005-2017, Xiph.Org Foundation
+Copyright (c) 2003-2004, Mark Borgerding
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+- Neither the name of the Xiph.Org Foundation nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE FOUNDATION
+OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+VB-CABLE Driver Pack 46 - https://vb-audio.com/Cable/
+Included as-is in the MKei 4.0.0 Setup package under VB-Audio's published
+distribution terms: https://vb-audio.com/Services/licensing.htm
+VB-CABLE is VB-Audio donationware. Its origin is www.vb-cable.com. Donations
+or license purchases are welcome if you find it useful. The driver is not part
+of MKei and remains subject to VB-Audio's terms. MKei's setup launches the
+vendor-supplied driver setup; it does not modify the driver package.
+Optional Hi-Fi Cable & ASIO Bridge is not bundled. Get it from the official
+VB-Audio site if you need virtual-microphone routing without CABLE-A:
+https://vb-audio.com/Cable/
+================================================================================
+
+================================================================================
+RNNoise.NET (YellowDogMan.RRNoise.NET) - https://github.com/Yellow-Dog-Man/RNNoise.Net
+License: MIT
+================================================================================
+
+Copyright (c) 2023 Yellow Dog Man Studios
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+================================================================================
+NAudio - https://github.com/naudio/NAudio
+License: MIT
+================================================================================
+
+Copyright 2020 Mark Heath
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

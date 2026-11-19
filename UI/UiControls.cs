@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace MKei
 {
-    internal enum ButtonVariant { Solid, Outline, Ghost }
+    internal enum ButtonVariant { Solid, Ghost }
 
     /// <summary>Pill-shaped button, flat and hand-drawn rather than the default Windows button chrome.</summary>
     internal sealed class RoundedButton : Button
@@ -45,28 +45,20 @@ namespace MKei
         protected override void OnPaint(PaintEventArgs pevent)
         {
             var g = pevent.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.SmoothingMode = Theme.ButtonRadius > 0 ? SmoothingMode.AntiAlias : SmoothingMode.None;
 
             // Paint a fully opaque background first - see the comment in the
             // constructor about why this control never uses transparency.
             g.Clear(BackColor);
 
             var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-            int radius = Height;
-            using var path = RoundedPath(rect, radius);
+            using var path = Shapes.RoundRect(rect, Math.Min(Theme.ButtonRadius * 2, Height));
 
             bool enabled = Enabled;
             Color fill, border, text;
 
             switch (Variant)
             {
-                case ButtonVariant.Outline:
-                    fill = _pressed ? Theme.Mix(Theme.Card, AccentColor, 0.30)
-                         : _hover ? Theme.Mix(Theme.Card, AccentColor, 0.16)
-                         : Theme.Card;
-                    border = AccentColor;
-                    text = Theme.Ink;
-                    break;
                 case ButtonVariant.Ghost:
                     fill = _pressed ? Theme.Divider : _hover ? Theme.Mix(Theme.Card, Theme.Divider, 0.6) : Theme.Card;
                     border = Theme.CardBorder;
@@ -78,88 +70,18 @@ namespace MKei
                          : _hover ? Theme.Mix(AccentColor, Theme.Ink, 0.10)
                          : AccentColor;
                     border = fill;
-                    text = Theme.Ink;
+                    text = Theme.AccentInk;
                     break;
             }
 
             using (var b = new SolidBrush(fill)) g.FillPath(b, path);
-            if (Variant == ButtonVariant.Outline || Variant == ButtonVariant.Ghost)
-                using (var p = new Pen(border, 1.3f)) g.DrawPath(p, path);
+            if (Variant == ButtonVariant.Ghost)
+                using (var p = new Pen(border, 1f)) g.DrawPath(p, path);
 
             TextRenderer.DrawText(g, Text, Font, rect, enabled ? text : Theme.InkFaint,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
-        private static GraphicsPath RoundedPath(Rectangle r, int diameter)
-        {
-            var path = new GraphicsPath();
-            diameter = Math.Min(diameter, Math.Min(r.Width, r.Height));
-            var arc = new Rectangle(r.Location, new Size(diameter, diameter));
-            path.AddArc(arc, 180, 90);
-            arc.X = r.Right - diameter;
-            path.AddArc(arc, 270, 90);
-            arc.Y = r.Bottom - diameter;
-            path.AddArc(arc, 0, 90);
-            arc.X = r.Left;
-            path.AddArc(arc, 90, 90);
-            path.CloseFigure();
-            return path;
-        }
-    }
-
-    /// <summary>A calm pill toggle switch, standing in for a checkbox without the OS glyph.</summary>
-    internal sealed class ToggleSwitch : CheckBox
-    {
-        public ToggleSwitch()
-        {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
-                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Cursor = Cursors.Hand;
-            Font = Theme.Body;
-            Height = 26;
-            MinimumSize = new Size(0, 26);
-            BackColor = Theme.Card;
-        }
-
-        protected override void OnPaint(PaintEventArgs pevent)
-        {
-            var g = pevent.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(BackColor);
-
-            int trackW = 42, trackH = 22;
-            int trackY = (Height - trackH) / 2;
-            var track = new Rectangle(0, trackY, trackW, trackH);
-
-            Color trackColor = Checked ? Theme.Sage : Theme.TrackOff;
-            using (var b = new SolidBrush(trackColor))
-                g.FillPath(b, RoundRect(track, trackH));
-
-            int thumbD = trackH - 4;
-            int thumbX = Checked ? track.Right - thumbD - 2 : track.Left + 2;
-            var thumb = new Rectangle(thumbX, trackY + 2, thumbD, thumbD);
-            using (var b = new SolidBrush(Theme.Ink))
-                g.FillEllipse(b, thumb);
-
-            var textRect = new Rectangle(trackW + 10, 0, Width - trackW - 10, Height);
-            TextRenderer.DrawText(g, Text, Font, textRect, Theme.Ink,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-        }
-
-        private static GraphicsPath RoundRect(Rectangle r, int d)
-        {
-            var path = new GraphicsPath();
-            var arc = new Rectangle(r.Location, new Size(d, d));
-            path.AddArc(arc, 180, 90);
-            arc.X = r.Right - d;
-            path.AddArc(arc, 270, 90);
-            arc.Y = r.Bottom - d;
-            path.AddArc(arc, 0, 90);
-            arc.X = r.Left;
-            path.AddArc(arc, 90, 90);
-            path.CloseFigure();
-            return path;
-        }
     }
 
     /// <summary>
@@ -206,19 +128,23 @@ namespace MKei
         protected override void OnPaint(PaintEventArgs pevent)
         {
             var g = pevent.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            bool round = Theme.ButtonRadius > 0;
+            g.SmoothingMode = round ? SmoothingMode.AntiAlias : SmoothingMode.None;
             g.Clear(BackColor);
+            Color Faded(Color c) => Enabled ? c : Theme.Mix(c, BackColor, 0.6);
 
             var track = TrackRect;
-            using (var b = new SolidBrush(Theme.TrackOff))
-                g.FillPath(b, Pill(track));
+            using (var b = new SolidBrush(Faded(Theme.TrackOff)))
+            using (var path = Shapes.RoundRect(track, round ? track.Height : 0))
+                g.FillPath(b, path);
 
             int filledW = (int)(track.Width * Fraction);
             if (filledW > 0)
             {
                 var filled = new Rectangle(track.X, track.Y, Math.Max(filledW, track.Height), track.Height);
-                using var b = new SolidBrush(Theme.Sage);
-                g.FillPath(b, Pill(filled));
+                using var b = new SolidBrush(Faded(Theme.Sage));
+                using var path = Shapes.RoundRect(filled, round ? filled.Height : 0);
+                g.FillPath(b, path);
             }
 
             int thumbD = 16;
@@ -226,24 +152,15 @@ namespace MKei
             thumbX = Math.Max(track.X - thumbD / 2 + 3, Math.Min(track.Right - thumbD / 2 - 3, thumbX));
             var thumb = new Rectangle(thumbX, Height / 2 - thumbD / 2, thumbD, thumbD);
 
+            if (!round) thumb = new Rectangle(thumb.X + 3, thumb.Y - 1, thumb.Width - 6, thumb.Height + 2); // tall square thumb, like a 2000s scrollbar grip
             using (var shadow = new SolidBrush(Color.FromArgb(60, 0, 0, 0)))
-                g.FillEllipse(shadow, thumb.X, thumb.Y + 1, thumb.Width, thumb.Height);
-            using (var b = new SolidBrush(Theme.Ink))
-                g.FillEllipse(b, thumb);
-            using (var p = new Pen(Theme.SageDark, 1.4f))
-                g.DrawEllipse(p, thumb);
+                if (round) g.FillEllipse(shadow, thumb.X, thumb.Y + 1, thumb.Width, thumb.Height);
+            using (var b = new SolidBrush(Faded(round ? Theme.Ink : Theme.Card)))
+                if (round) g.FillEllipse(b, thumb); else g.FillRectangle(b, thumb);
+            using (var p = new Pen(Faded(round ? Theme.SageDark : Theme.Ink), round ? 1.4f : 1f))
+                if (round) g.DrawEllipse(p, thumb); else g.DrawRectangle(p, thumb);
         }
 
-        private static GraphicsPath Pill(Rectangle r)
-        {
-            var path = new GraphicsPath();
-            int d = r.Height;
-            if (r.Width < d) { path.AddEllipse(r); return path; }
-            path.AddArc(r.X, r.Y, d, d, 90, 180);
-            path.AddArc(r.Right - d, r.Y, d, d, 270, 180);
-            path.CloseFigure();
-            return path;
-        }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
@@ -274,57 +191,13 @@ namespace MKei
         }
     }
 
-    /// <summary>Small colored-dot + label used for run/route status instead of a plain text label.</summary>
-    internal sealed class StatusPill : Control
-    {
-        private string _stateText = "Stopped";
-        private Color _dotColor = Theme.InkFaint;
-
-        public StatusPill()
-        {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
-                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Font = Theme.Body;
-            Height = 24;
-            AutoSize = false;
-            BackColor = Theme.Card;
-        }
-
-        public void SetState(string text, Color dotColor)
-        {
-            _stateText = text;
-            _dotColor = dotColor;
-            Invalidate();
-        }
-
-        protected override void OnPaint(PaintEventArgs pevent)
-        {
-            var g = pevent.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(BackColor);
-
-            int dotD = 9;
-            var dot = new Rectangle(2, (Height - dotD) / 2, dotD, dotD);
-            using (var glow = new SolidBrush(Color.FromArgb(60, _dotColor)))
-                g.FillEllipse(glow, dot.X - 2, dot.Y - 2, dotD + 4, dotD + 4);
-            using (var b = new SolidBrush(_dotColor))
-                g.FillEllipse(b, dot);
-
-            var textRect = new Rectangle(dotD + 10, 0, Width - dotD - 10, Height);
-            TextRenderer.DrawText(g, _stateText, Font, textRect, Theme.Ink,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-        }
-    }
-
     /// <summary>Rounded card panel used to group related controls with a soft border.</summary>
     internal sealed class CardPanel : Panel
     {
-        public int Radius { get; set; } = 12;
+        public int Radius { get; set; } = Theme.Radius;
 
-        /// <summary>Fill color of the rounded card itself. BackColor is left as the page
-        /// background (Theme.Window) so the four corners outside the rounded path show
-        /// the page behind the card instead of a squared-off card color.</summary>
-        public Color FillColor { get; set; } = Theme.Card;
+        // BackColor stays the page color (Theme.Window) so the corners outside the
+        // rounded path show the page behind the card; the card itself is Theme.Card.
 
         public CardPanel()
         {
@@ -337,41 +210,38 @@ namespace MKei
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.SmoothingMode = Radius > 0 ? SmoothingMode.AntiAlias : SmoothingMode.None;
             g.Clear(BackColor);
             var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-            using var path = RoundRect(rect, Radius);
-            using (var b = new SolidBrush(FillColor)) g.FillPath(b, path);
+            using var path = Shapes.RoundRect(rect, Radius);
+            using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, path);
             using (var p = new Pen(Theme.CardBorder, 1f)) g.DrawPath(p, path);
         }
 
-        private static GraphicsPath RoundRect(Rectangle r, int d)
+    }
+
+    internal static class Shapes
+    {
+        /// <summary>Rounded rectangle path; a corner diameter >= the height gives a pill.</summary>
+        public static GraphicsPath RoundRect(Rectangle r, int diameter)
         {
             var path = new GraphicsPath();
-            var arc = new Rectangle(r.Location, new Size(d, d));
+            diameter = Math.Min(diameter, Math.Min(r.Width, r.Height));
+            if (diameter <= 0)
+            {
+                path.AddRectangle(r);
+                return path;
+            }
+            var arc = new Rectangle(r.Location, new Size(diameter, diameter));
             path.AddArc(arc, 180, 90);
-            arc.X = r.Right - d;
+            arc.X = r.Right - diameter;
             path.AddArc(arc, 270, 90);
-            arc.Y = r.Bottom - d;
+            arc.Y = r.Bottom - diameter;
             path.AddArc(arc, 0, 90);
             arc.X = r.Left;
             path.AddArc(arc, 90, 90);
             path.CloseFigure();
             return path;
-        }
-    }
-
-    internal static class ComboStyler
-    {
-        /// <summary>Applies the theme's flat look to a ComboBox, including its own-drawn dropdown list.</summary>
-        public static void Style(ComboBox combo)
-        {
-            combo.FlatStyle = FlatStyle.Flat;
-            combo.BackColor = Theme.Card;
-            combo.ForeColor = Theme.Ink;
-            combo.Font = Theme.Body;
-            // Native painting avoids owner-draw popup text flickering on some Windows builds.
-            combo.DrawMode = DrawMode.Normal;
         }
     }
 }

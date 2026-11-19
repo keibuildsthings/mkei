@@ -1,0 +1,35 @@
+/*
+  MKei theme: Nocturne
+  MKei's previous look: a soft, low-contrast dark palette with wine surfaces,
+  warm bone text and a muted garnet accent.
+*/
+:root {
+  --paper: #17121A;
+  --post: #221C26;
+  --post-edge: #39303F;
+  --sidebar: #120E15;
+
+  --ink: #E9E0E6;
+  --ink-muted: #9C8C99;
+  --ink-faint: #6B5D68;
+
+  --accent: #9C4256;
+  --accent-dark: #7C3245;
+  --accent-ink: #E9E0E6;
+  --accent-tint: #3A2531;
+  --good: #C7A15B;
+  --track: #3A2F3F;
+
+  --bar: #2A2230;
+  --bar-ink: #E9E0E6;
+
+  --font: "Segoe UI";
+  --font-size: 9.5;
+  --radius: 12;
+  --button-radius: 999;
+
+  --mascot-apps: url("Hyou-chan.png");
+  --mascot-apps-credit: "Hyou-chan by Brianna Floss (CC BY 3.0)";
+  --mascot-mics: url("Kasane_Teto_official_Sen.png");
+  --mascot-mics-credit: "Kasane Teto (c) TWINDRILL, official illustration by 線 (PCL)";
+}

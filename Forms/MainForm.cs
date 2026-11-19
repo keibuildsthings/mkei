@@ -1,68 +1,250 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
-using NAudio.CoreAudioApi;
-using NAudio.Wave;
-using System.Drawing;
 using Microsoft.Win32;
+using NAudio.CoreAudioApi;
+using NAudio.CoreAudioApi.Interfaces;
 
 namespace MKei
 {
-    public partial class MainForm : Form
+    public sealed class MainForm : Form
     {
-        private WasapiCapture? _capture;
-        private WasapiOut? _playback;
-        private BufferedWaveProvider? _buffer;
-        private WaveFormat? _fmt;
-        private MMDevice? _inDev;
-        private MMDevice? _outDev;
-        private MMDeviceEnumerator _devEnum = new MMDeviceEnumerator();
-
         /// <summary>
-        /// True while the capture-from-CABLE + mono-downmix + playback loop is
-        /// actually running. Redirecting an app's audio to CABLE only moves it
-        /// there - this is what reads it back out to real speakers, so
-        /// AppRouterForm checks this to warn testers when they've turned
-        /// routing on without this running (audio silently going nowhere
-        /// audible to them locally).
+        /// Apps shown as cards. Everything else with an audio session is still listed under
+        /// All sources and edits the same way. Process names, lowercase, no ".exe".
         /// </summary>
-        public static bool IsCaptureRunning { get; private set; }
-
-        private bool _forceMono = true;
-        private float _volume = 1.0f; // volume 0.0 - 1.0
-        private NotifyIcon? _trayIcon;
-        private ContextMenuStrip? _trayMenu;
-        private bool _actuallyClosing;
-        private bool _minimizeToTray = true;
-        private ContextMenuStrip? _settingsMenu;
-        private const string SettingsKey = @"Software\MKei";
-        private readonly System.Windows.Forms.Timer _autoRefreshTimer = new();
-        private bool _autoRefreshEnabled;
-        private int _autoRefreshHours;
-        private int _autoRefreshMinutes;
-        private string? _savedInputId;
-        private string? _savedOutputId;
-        private bool _settingsReady;
-
-        public MainForm()
+        private static readonly HashSet<string> CommonAudioApps = new(StringComparer.OrdinalIgnoreCase)
         {
-            InitializeComponent();
+            // browsers
+            "chrome", "msedge", "firefox", "floorp", "brave", "opera", "opera_gx", "vivaldi", "librewolf", "waterfox", "zen", "arc", "helium",
+            // music / video
+            "spotify", "applemusic", "amplibraryagent", "itunes", "tidal", "deezer", "amazon music", "youtube music desktop app",
+            "foobar2000", "aimp", "musicbee", "winamp", "vlc", "mpv", "mpc-hc64", "mpc-be64", "potplayermini64", "wmplayer",
+            "music.ui", "microsoft.media.player", "plex", "plexamp",
+            // voice / chat
+            "discord", "vesktop", "slack", "teams", "ms-teams", "zoom", "telegram", "whatsapp", "signal", "teamspeak", "mumble",
+            // game launchers
+            "steamwebhelper", "steam",
+        };
+
+        /// <summary>Windows components that own an audio session but aren't real sources; never listed.</summary>
+        private static readonly HashSet<string> HiddenSystemProcesses = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "audiodg",       // Windows Audio Device Graph Isolation - the audio engine itself (effects/virtual surround)
+            "textinputhost", // Windows Text Input Application - touch keyboard, emoji panel, clipboard history sounds
+        };
+
+        private const string SettingsKey = @"Software\MKei";
+
+        private readonly MMDeviceEnumerator _enumerator = new();
+        private readonly Dictionary<uint, SourcePipeline> _pipelines = new();
+        /// <summary>
+        /// The one background timer: every 5 s, a light session check (no UI) that prunes exited apps,
+        /// re-applies saved layouts and routed mics, and clears leftover routes. It only runs while
+        /// there's something to do, otherwise it's off. The window's cards and lists never redraw on
+        /// a timer - only when it opens, on Refresh, on a tab switch, or after a change.
+        /// </summary>
+        private readonly System.Windows.Forms.Timer _tick = new();
+        private readonly Dictionary<uint, (string Name, string Display)> _processInfo = new(); // exe metadata cache while the window is open
+        private readonly HashSet<string> _appsWithSavedLayout = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<uint> _autoApplyFailed = new(); // don't retry a failing app every tick
+        /// <summary>
+        /// Apps whose CABLE route may still be stored in Windows. Windows keeps a per-app route
+        /// after the process exits, and it can only be cleared through a live process, so an app
+        /// that exits (or MKei being killed) while processed would start silent next time. MKei
+        /// clears it the next time it sees the app running. Persisted in the registry.
+        /// </summary>
+        private readonly HashSet<string> _leftoverRoutes = new(StringComparer.OrdinalIgnoreCase);
+        private string? _lastSourcesSignature;
+
+        // Tabs
+        private const int SidebarWidth = 184;
+        private readonly Panel _sidebar = new() { Location = new Point(0, 0), Size = new Size(SidebarWidth, 600), BackColor = Theme.Sidebar };
+        private readonly PictureBox _mascot = new() { SizeMode = PictureBoxSizeMode.Normal, BackColor = Theme.Sidebar }; // images are pre-fitted to its exact size
+        private Image? _mascotApps, _mascotMics; // fitted once per source change, not on every tab switch
+        private readonly ToolTip _mascotCredit = new();
+        private bool _customApps, _customMics; // per page: is the user's own image showing (no theme credit then)
+        private readonly Panel _appsPage = new() { Location = new Point(SidebarWidth, 40), Size = new Size(720, 556), BackColor = Theme.Window };
+        private readonly Panel _micsPage = new() { Location = new Point(SidebarWidth, 40), Size = new Size(720, 556), BackColor = Theme.Window, Visible = false };
+        private readonly RoundedButton _tabApps = new(), _tabMics = new();
+        private bool MicsTab => _micsPage.Visible;
+
+        // Microphones
+        private readonly Panel _micCards = new();
+        private readonly Label _micHint = new();
+        private readonly Dictionary<string, MicPipeline> _mics = new();         // running: routed, testing, or open in the editor
+        private readonly Dictionary<string, MicSettings> _micSettings = new();   // per device id, loaded on first use
+        private readonly HashSet<string> _routedMicIds = new();                  // saved Routed=1, for the background check
+        private readonly HashSet<string> _micFailed = new();                     // don't retry a failing mic every tick
+        private readonly Dictionary<string, Panel> _micMeters = new();
+        private readonly System.Windows.Forms.Timer _micMeterTimer = new() { Interval = 50 };
+        private string? _editingMicId;
+        private string? _lastMicSignature;
+
+        private readonly FlowLayoutPanel _cards = new();
+        private readonly Label _noCards = new();
+        private readonly ListView _allList = new();
+        private readonly ImageList _icons = new() { ImageSize = new Size(28, 28), ColorDepth = ColorDepth.Depth32Bit };
+        private readonly RoundedButton _btnSettings = new();
+        private readonly RoundedButton _btnMaster = new();
+        private readonly Label _subtitle = new();
+        private ToolStripMenuItem? _trayMaster;
+        /// <summary>Non-null while the master switch is off: what was processed, to restore when it's turned back on.</summary>
+        private List<SavedSource>? _savedWhileOff;
+        private ContextMenuStrip? _settingsMenu;
+        private NotifyIcon? _trayIcon;
+        private bool _minimizeToTray = true;
+        private bool _actuallyClosing;
+
+        private sealed record AudioSource(uint Pid, string ProcessName, string DisplayName, bool Playing);
+        private sealed record SavedSource(uint Pid, ChannelLayout Layout, int Volume, int Bass, int Mid, int Treble, int Pitch);
+
+        private bool _startInTray;
+
+        /// <summary>Started by Windows autostart (<c>--tray</c>): stay in the tray instead of showing the window.</summary>
+        protected override void SetVisibleCore(bool value)
+        {
+            if (_startInTray)
+            {
+                _startInTray = false;
+                if (!IsHandleCreated) CreateHandle(); // pipelines report errors back through BeginInvoke
+                ShowInTaskbar = false;
+                value = false;
+            }
+            base.SetVisibleCore(value);
+        }
+
+        public MainForm(bool startInTray = false)
+        {
+            _startInTray = startInTray;
+            Text = "MKei";
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
-            _minimizeToTray = LoadMinimizeToTrayPreference();
-            LoadPlaybackPreferences();
-            WindowChrome.Apply(this, Theme.Window, Theme.Ink, Theme.CardBorder);
-            LoadDevices();
-            chkMono.Checked = _forceMono;
-            trackVolume.Value = (int)Math.Round(Math.Sqrt(_volume) * 100);
-            lblVolume.Text = $"VOLUME  ·  {trackVolume.Value}%";
-            _volume = (float)Math.Pow(trackVolume.Value / 100f, 2);
-            cmbInput.SelectedIndexChanged += (_, _) => SavePlaybackPreferences();
-            cmbOutput.SelectedIndexChanged += (_, _) => SavePlaybackPreferences();
-            _settingsReady = true;
-            ConfigureAutoRefreshTimer();
-            _autoRefreshTimer.Tick += (_, _) => AppRouterForm.RefreshRouting(showRouter: false);
-            statusPill.SetState("Stopped", Theme.InkFaint);
+            ClientSize = new Size(SidebarWidth + 720, 600);
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Theme.Window;
+            Font = Theme.Body;
+
+            BuildSidebar();
+
+            // Master-switch status line, above the page
+            _subtitle.Font = Theme.BodySmall;
+            _subtitle.AutoSize = true;
+            _subtitle.Location = new Point(SidebarWidth + 22, 16);
+            Controls.Add(_subtitle);
+            Controls.Add(_appsPage);
+            Controls.Add(_micsPage);
+
+            _appsPage.Controls.Add(Heading("Now playing", 0));
+            _cards.Location = new Point(20, 30);
+            _cards.Size = new Size(684, 194);
+            _cards.AutoScroll = true;
+            _cards.BackColor = Theme.Window;
+            _appsPage.Controls.Add(_cards);
+            _noCards.Text = "(´・ω・`)  No common audio apps have audio open right now. Everything else is under All sources.";
+            _noCards.ForeColor = Theme.InkMuted;
+            _noCards.AutoSize = true;
+            _noCards.Location = new Point(24, 38);
+            _appsPage.Controls.Add(_noCards);
+
+            _appsPage.Controls.Add(Heading("All sources", 232));
+            var listCard = new CardPanel { Location = new Point(20, 254), Size = new Size(680, 290) };
+            _allList.Location = new Point(1, 1);
+            _allList.Size = new Size(678, 288);
+            _allList.View = View.Details;
+            _allList.FullRowSelect = true;
+            _allList.MultiSelect = false;
+            _allList.SmallImageList = _icons;
+            _allList.HeaderStyle = ColumnHeaderStyle.None;
+            _allList.BorderStyle = BorderStyle.None;
+            _allList.BackColor = Theme.Window;
+            _allList.OwnerDraw = true;
+            _allList.Columns.Add("Source", -2); // -2 = stretch to fill the list
+            _allList.DrawItem += (_, e) => e.DrawDefault = false; // all drawing happens in DrawSubItem
+            _allList.DrawSubItem += AllList_DrawSubItem;
+            _allList.MouseClick += (_, _) =>
+            {
+                if (_allList.SelectedItems.Count > 0) Edit((AudioSource)_allList.SelectedItems[0].Tag!);
+            };
+            listCard.Controls.Add(_allList);
+            _appsPage.Controls.Add(listCard);
+            BuildMicPage();
+            ShowTab(mics: false);
+
+            _tick.Tick += (_, _) => Tick();
+            LoadSettings();
+            LoadAppsWithSavedLayout();
+            LoadLeftoverRoutes();
+            LoadRoutedMics();
+            DeviceNames.WarmUp(); // reads every device name once in the background (~200 ms each)
+            _micMeterTimer.Tick += (_, _) =>
+            {
+                foreach (var (id, fill) in _micMeters)
+                    fill.Width = _mics.TryGetValue(id, out var mic) ? (int)(Math.Min(1f, mic.Level) * fill.Parent!.Width) : 0;
+            };
             InitializeTrayIcon();
+            UpdateMasterUi();
+            UpdateTick();
+        }
+
+        /// <summary>A section header bar, like a forum's category bar.</summary>
+        private static Label Heading(string text, int y) => new()
+        {
+            Text = text, Font = Theme.Heading, ForeColor = Theme.BarInk, BackColor = Theme.Bar,
+            AutoSize = false, Size = new Size(680, 22), Location = new Point(20, y),
+            TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 0, 0)
+        };
+
+        /// <summary>Left column: logo, page navigation, then the global actions, with the mascot below.</summary>
+        private void BuildSidebar()
+        {
+            _sidebar.Paint += (_, e) =>
+            {
+                using var edge = new Pen(Theme.CardBorder);
+                e.Graphics.DrawLine(edge, SidebarWidth - 1, 0, SidebarWidth - 1, _sidebar.Height);
+            };
+            _sidebar.Controls.Add(new Label { Text = "MKei", Font = Theme.Title, ForeColor = Theme.Ink, BackColor = Theme.Sidebar, AutoSize = true, Location = new Point(14, 12) });
+            _sidebar.Controls.Add(new Label { Text = "per-app audio", Font = Theme.BodySmall, ForeColor = Theme.InkMuted, BackColor = Theme.Sidebar, AutoSize = true, Location = new Point(16, 40) });
+
+            RoundedButton SideButton(RoundedButton b, string text, int y, ButtonVariant variant)
+            {
+                b.Text = text;
+                b.Variant = variant;
+                b.BackColor = Theme.Sidebar;
+                b.Size = new Size(SidebarWidth - 28, 28);
+                b.Location = new Point(14, y);
+                _sidebar.Controls.Add(b);
+                return b;
+            }
+
+            SideButton(_tabApps, "Apps", 68, ButtonVariant.Solid).Click += (_, _) => ShowTab(mics: false);
+            SideButton(_tabMics, "Microphones", 100, ButtonVariant.Ghost).Click += (_, _) => ShowTab(mics: true);
+
+            SideButton(_btnMaster, "All off", 148, ButtonVariant.Ghost).Click += (_, _) => SetMasterOff(!MasterOff);
+            SideButton(new RoundedButton(), "Refresh", 180, ButtonVariant.Ghost).Click += (_, _) =>
+            {
+                RefreshSources();
+                _lastMicSignature = null;
+                if (MicsTab) RefreshMics();
+            };
+            SideButton(_btnSettings, "Settings", 212, ButtonVariant.Ghost).Click += (_, _) =>
+            {
+                _settingsMenu?.Dispose();
+                _settingsMenu = CreateSettingsMenu(); // rebuilt each time so the theme list is current
+                _settingsMenu.Show(_btnSettings, new Point(_btnSettings.Width, 0));
+            };
+
+            _mascot.Location = new Point(1, 252);
+            _mascot.Size = new Size(SidebarWidth - 3, 600 - 252);
+            _sidebar.Controls.Add(_mascot);
+            Controls.Add(_sidebar);
+            RebuildMascots();
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -71,95 +253,1075 @@ namespace MKei
             WindowChrome.Apply(this, Theme.Window, Theme.Ink, Theme.CardBorder);
         }
 
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            // Scan only while the window is up; hidden in the tray, MKei holds no list, cards or icons.
+            if (Visible) RefreshSources();
+            else ClearSources();
+            if (Visible && MicsTab) RefreshMics();
+            else ClearMicCards();
+            UpdateTick();
+            UpdateMicMeterTimer();
+            // Shown by any route (tray menu, double-click, or launching MKei again): give it its taskbar button back.
+            if (Visible && !ShowInTaskbar) ShowInTaskbar = true;
+        }
+
+        private void UpdateTick()
+        {
+            _tick.Interval = 5000;
+            _tick.Enabled = _pipelines.Count > 0 || _appsWithSavedLayout.Count > 0 || _leftoverRoutes.Count > 0
+                || _routedMicIds.Count > 0 || _mics.Count > 0;
+        }
+
+        private void Tick()
+        {
+            // Background only - the window's cards and lists update when it opens, on Refresh, or after a change.
+            PruneExitedApps();
+            ApplySavedMics();
+
+            if (_leftoverRoutes.Count == 0 && (MasterOff || _appsWithSavedLayout.Count == 0)) return;
+            // Hidden: session list + process names only. No icons, no exe metadata, no UI.
+            var apps = new List<(uint, string)>();
+            foreach (uint pid in ScanPids().Keys)
+            {
+                if (_pipelines.ContainsKey(pid) || _autoApplyFailed.Contains(pid)) continue;
+                try
+                {
+                    using var process = Process.GetProcessById((int)pid);
+                    apps.Add((pid, process.ProcessName));
+                }
+                catch { } // exited
+            }
+            FixLeftoverRoutes(apps);
+            ApplySavedLayouts(apps);
+        }
+
+        // ---------------- Sources ----------------
+
+        /// <summary>
+        /// Every process with an audio session on any active output device (processed apps
+        /// have theirs on CABLE), except MKei itself. Only sees sessions open right now.
+        /// </summary>
+        private List<AudioSource> ScanSessions()
+        {
+            var result = new List<AudioSource>();
+            foreach (var (pid, playing) in ScanPids())
+            {
+                if (!_processInfo.TryGetValue(pid, out var info))
+                {
+                    try
+                    {
+                        using var process = Process.GetProcessById((int)pid);
+                        string name = process.ProcessName, display = name;
+                        try
+                        {
+                            string file = process.MainModule!.FileName;
+                            string? description = FileVersionInfo.GetVersionInfo(file).FileDescription;
+                            if (!string.IsNullOrWhiteSpace(description)) display = description;
+                            if (!_icons.Images.ContainsKey(name) && Icon.ExtractAssociatedIcon(file) is { } icon)
+                                _icons.Images.Add(name, icon);
+                        }
+                        catch { } // elevated/protected process - keep the plain name, no icon
+                        _processInfo[pid] = info = (name, display);
+                    }
+                    catch { continue; } // process exited
+                }
+                if (HiddenSystemProcesses.Contains(info.Name)) continue;
+                result.Add(new AudioSource(pid, info.Name, info.Display, playing));
+            }
+            return result.OrderByDescending(s => s.Playing).ThenBy(s => s.DisplayName).ToList();
+        }
+
+        /// <summary>pid → whether any of its sessions is actively playing. Skips MKei itself.</summary>
+        private Dictionary<uint, bool> ScanPids()
+        {
+            var found = new Dictionary<uint, bool>();
+            foreach (var device in _enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+            {
+                try
+                {
+                    var sessions = device.AudioSessionManager.Sessions;
+                    for (int i = 0; i < sessions.Count; i++)
+                    {
+                        try
+                        {
+                            uint pid = sessions[i].GetProcessID;
+                            if (pid == 0 || pid == Environment.ProcessId) continue;
+                            bool playing = sessions[i].State == AudioSessionState.AudioSessionStateActive;
+                            found[pid] = (found.TryGetValue(pid, out bool p) && p) || playing;
+                        }
+                        catch { } // session went away mid-scan
+                    }
+                }
+                catch { } // device went away mid-scan
+            }
+
+            return found;
+        }
+
+        private void RefreshSources()
+        {
+            var sources = ScanSessions();
+            var unprocessed = sources.Where(s => !_pipelines.ContainsKey(s.Pid)).Select(s => (s.Pid, s.ProcessName)).ToList();
+            FixLeftoverRoutes(unprocessed);
+            ApplySavedLayouts(unprocessed);
+
+            string signature = string.Join("|", sources.Select(s => $"{s.Pid}:{s.Playing}:{LayoutText(s.Pid)}"));
+            if (signature == _lastSourcesSignature) return; // nothing changed - skip the redraw
+            _lastSourcesSignature = signature;
+
+            _cards.SuspendLayout();
+            ClearCards();
+            foreach (var s in sources.Where(s => CommonAudioApps.Contains(s.ProcessName)))
+                _cards.Controls.Add(MakeCard(s));
+            _cards.ResumeLayout();
+            _noCards.Visible = _cards.Controls.Count == 0;
+
+            _allList.BeginUpdate();
+            _allList.Items.Clear();
+            foreach (var s in sources)
+                _allList.Items.Add(new ListViewItem(s.DisplayName) { ImageKey = s.ProcessName, Tag = s });
+            _allList.EndUpdate();
+        }
+
+        private void ClearCards()
+        {
+            for (int i = _cards.Controls.Count - 1; i >= 0; i--)
+                _cards.Controls[i].Dispose();
+        }
+
+        private void ClearSources()
+        {
+            ClearCards();
+            _allList.Items.Clear();
+            _icons.Images.Clear();
+            _processInfo.Clear();
+            _lastSourcesSignature = null;
+        }
+
+        private string LayoutText(uint pid) =>
+            _pipelines.TryGetValue(pid, out var p) ? SourceEditor.LayoutNames[(int)p.Layout] : "Original";
+
+        private Control MakeCard(AudioSource s)
+        {
+            bool processed = _pipelines.ContainsKey(s.Pid);
+            var card = new CardPanel { Size = new Size(214, 84), Margin = new Padding(0, 0, 10, 10), Padding = Padding.Empty, Cursor = Cursors.Hand };
+            var icon = new PictureBox
+            {
+                Image = _icons.Images.ContainsKey(s.ProcessName) ? _icons.Images[s.ProcessName] : null,
+                SizeMode = PictureBoxSizeMode.Zoom, Location = new Point(14, 16), Size = new Size(28, 28), BackColor = Theme.Card
+            };
+            var name = new Label
+            {
+                Text = s.DisplayName, Font = Theme.Heading, ForeColor = Theme.Ink, BackColor = Theme.Card,
+                AutoEllipsis = true, Location = new Point(52, 14), Size = new Size(150, 22)
+            };
+            var state = new Label
+            {
+                Text = $"{LayoutText(s.Pid)}, {(s.Playing ? "playing" : "idle")}",
+                Font = Theme.BodySmall, ForeColor = processed ? Theme.Good : Theme.InkMuted, BackColor = Theme.Card,
+                Location = new Point(52, 40), Size = new Size(150, 20)
+            };
+            card.Controls.AddRange(new Control[] { icon, name, state });
+            foreach (Control c in new Control[] { card, icon, name, state })
+                c.Click += (_, _) => Edit(s);
+            return card;
+        }
+
+        private void AllList_DrawSubItem(object? sender, DrawListViewSubItemEventArgs e)
+        {
+            if (e.Item is not { Tag: AudioSource s } item) return;
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            bool processed = _pipelines.ContainsKey(s.Pid);
+
+            using (var back = new SolidBrush(item.Selected ? Theme.SageTint : item.Index % 2 == 0 ? Theme.Card : Theme.Window))
+                g.FillRectangle(back, e.Bounds);
+
+            var iconRect = new Rectangle(e.Bounds.X + 8, e.Bounds.Y + (e.Bounds.Height - 24) / 2, 24, 24);
+            if (_icons.Images.ContainsKey(s.ProcessName))
+                g.DrawImage(_icons.Images[s.ProcessName]!, iconRect);
+
+            var textRect = new Rectangle(iconRect.Right + 12, e.Bounds.Y, e.Bounds.Width - iconRect.Right - 150, e.Bounds.Height);
+            TextRenderer.DrawText(g, item.Text, Theme.Body, textRect, Theme.Ink,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+
+            var stateRect = new Rectangle(e.Bounds.Right - 140, e.Bounds.Y, 128, e.Bounds.Height);
+            TextRenderer.DrawText(g, processed ? LayoutText(s.Pid) : s.Playing ? "Playing" : "Idle", Theme.BodySmall, stateRect,
+                processed ? Theme.Good : Theme.InkFaint, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
+
+        // ---------------- Processing ----------------
+
+        private void Edit(AudioSource s)
+        {
+            if (!AudioPolicyConfig.IsSupported)
+            {
+                MessageBox.Show(
+                    $"Per-app processing needs Windows 11 (build 21390 or later). This PC is on build {Environment.OSVersion.Version.Build}.",
+                    "Unsupported Windows build");
+                return;
+            }
+
+            if (MasterOff)
+            {
+                if (MessageBox.Show(this, "Processing is switched off, so every app plays normally. Turn it back on?",
+                        "Processing is off", MessageBoxButtons.YesNo) != DialogResult.Yes)
+                    return;
+                SetMasterOff(false);
+            }
+
+            _pipelines.TryGetValue(s.Pid, out var pipeline);
+            using (var editor = new SourceEditor(s.DisplayName, pipeline, layout =>
+                   {
+                       bool isNew = !_pipelines.ContainsKey(s.Pid);
+                       var p = SetLayout(s.Pid, layout);
+                       SaveAppLayout(s.ProcessName, layout);
+                       if (p != null && isNew) LoadAppSettings(s.ProcessName, p); // the editor then shows these values
+                       return p;
+                   }))
+                editor.ShowDialog(this);
+            if (_pipelines.TryGetValue(s.Pid, out var processed))
+                SaveAppSettings(s.ProcessName, processed);
+            RefreshSources();
+        }
+
+        /// <summary>Per-app volume/EQ/pitch, keyed by process name so it survives restarts of MKei and of the app.</summary>
+        private static string AppKey(string processName) => $@"{SettingsKey}\Apps\{processName}";
+
+        private static void SaveAppSettings(string processName, SourcePipeline p)
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.CreateSubKey(AppKey(processName));
+                key.SetValue("Volume", p.VolumePercent, RegistryValueKind.DWord);
+                key.SetValue("Bass", p.BassDb, RegistryValueKind.DWord);
+                key.SetValue("Mid", p.MidDb, RegistryValueKind.DWord);
+                key.SetValue("Treble", p.TrebleDb, RegistryValueKind.DWord);
+                key.SetValue("Pitch", p.PitchSemitones, RegistryValueKind.DWord);
+            }
+            catch { } // losing a remembered EQ isn't worth an error dialog
+        }
+
+        private void LoadAppsWithSavedLayout()
+        {
+            try
+            {
+                using var apps = Registry.CurrentUser.OpenSubKey($@"{SettingsKey}\Apps");
+                foreach (string name in apps?.GetSubKeyNames() ?? Array.Empty<string>())
+                    if (LoadSavedLayout(name) != ChannelLayout.Original)
+                        _appsWithSavedLayout.Add(name);
+            }
+            catch { }
+        }
+
+        private static ChannelLayout LoadSavedLayout(string processName)
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(AppKey(processName));
+                int value = Convert.ToInt32(key?.GetValue("Layout", 0) ?? 0);
+                return Enum.IsDefined(typeof(ChannelLayout), value) ? (ChannelLayout)value : ChannelLayout.Original;
+            }
+            catch { return ChannelLayout.Original; }
+        }
+
+        private void SaveAppLayout(string processName, ChannelLayout layout)
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.CreateSubKey(AppKey(processName));
+                key.SetValue("Layout", (int)layout, RegistryValueKind.DWord);
+            }
+            catch { }
+            if (layout == ChannelLayout.Original) _appsWithSavedLayout.Remove(processName);
+            else _appsWithSavedLayout.Add(processName);
+            UpdateTick();
+        }
+
+        private static bool IsAlive(uint pid)
+        {
+            try { using var p = Process.GetProcessById((int)pid); return !p.HasExited; }
+            catch { return false; }
+        }
+
+        private void LoadLeftoverRoutes()
+        {
+            try
+            {
+                using var apps = Registry.CurrentUser.OpenSubKey($@"{SettingsKey}\Apps");
+                foreach (string name in apps?.GetSubKeyNames() ?? Array.Empty<string>())
+                {
+                    using var key = apps!.OpenSubKey(name);
+                    if (Convert.ToInt32(key?.GetValue("LeftoverRoute", 0) ?? 0) != 0)
+                        _leftoverRoutes.Add(name);
+                }
+            }
+            catch { }
+        }
+
+        private void SetLeftoverRoute(string processName, bool leftover)
+        {
+            if (leftover ? !_leftoverRoutes.Add(processName) : !_leftoverRoutes.Remove(processName)) return; // no change
+            try
+            {
+                using var key = Registry.CurrentUser.CreateSubKey(AppKey(processName));
+                key.SetValue("LeftoverRoute", leftover ? 1 : 0, RegistryValueKind.DWord);
+            }
+            catch { }
+            UpdateTick();
+        }
+
+        /// <summary>Gives running apps with a leftover CABLE route their normal output back, unless a saved layout is about to process them again.</summary>
+        private void FixLeftoverRoutes(IEnumerable<(uint Pid, string Name)> unprocessedApps)
+        {
+            if (_leftoverRoutes.Count == 0) return;
+            foreach (var (pid, name) in unprocessedApps)
+            {
+                if (!_leftoverRoutes.Contains(name)) continue;
+                if (!MasterOff && _appsWithSavedLayout.Contains(name) && !_autoApplyFailed.Contains(pid)) continue; // re-processed instead
+                try
+                {
+                    AudioPolicyConfig.ClearAppDevice(pid);
+                    SetLeftoverRoute(name, false);
+                }
+                catch { } // try again next tick
+            }
+        }
+
+        /// <summary>Starts processing (saved layout + settings) for any of these apps that has a saved layout. Skipped while the master switch is off.</summary>
+        private void ApplySavedLayouts(IEnumerable<(uint Pid, string Name)> apps)
+        {
+            if (MasterOff || _appsWithSavedLayout.Count == 0) return;
+            foreach (var (pid, name) in apps.ToList())
+            {
+                if (!_appsWithSavedLayout.Contains(name) || _pipelines.ContainsKey(pid) || _autoApplyFailed.Contains(pid)) continue;
+                try
+                {
+                    var p = SetLayout(pid, LoadSavedLayout(name))!;
+                    LoadAppSettings(name, p);
+                }
+                catch { _autoApplyFailed.Add(pid); } // e.g. no session to route yet, or app is protected
+            }
+        }
+
+        private static void LoadAppSettings(string processName, SourcePipeline p)
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(AppKey(processName));
+                if (key == null) return;
+                int Get(string name, int fallback, int min, int max) =>
+                    Math.Clamp(Convert.ToInt32(key.GetValue(name, fallback)), min, max);
+                p.SetVolume(Get("Volume", 100, 0, 150));
+                p.SetEq(Get("Bass", 0, -12, 12), Get("Mid", 0, -12, 12), Get("Treble", 0, -12, 12));
+                p.SetPitch(Get("Pitch", 0, -12, 12));
+            }
+            catch { }
+        }
+
+        /// <summary>Starts, switches or (for Original) stops processing for one app. Throws if processing can't start.</summary>
+        private SourcePipeline? SetLayout(uint pid, ChannelLayout layout)
+        {
+            _pipelines.TryGetValue(pid, out var pipeline);
+            if (layout == ChannelLayout.Original)
+            {
+                StopProcessing(pid);
+                return null;
+            }
+            if (pipeline != null)
+            {
+                pipeline.SetLayout(layout);
+                return pipeline;
+            }
+
+            var cable = FindAppHoldingSpot() ?? throw new InvalidOperationException(
+                "VB-CABLE isn't installed or is disabled. MKei sends the app's original audio there so you only hear the processed version.");
+
+            pipeline = new SourcePipeline(pid, layout, cable.ID);
+            pipeline.Failed += ex => BeginInvoke(() =>
+            {
+                _autoApplyFailed.Add(pid);
+                StopProcessing(pid);
+                if (Visible) RefreshSources();
+            });
+            _pipelines[pid] = pipeline;
+            SetLeftoverRoute(pipeline.ProcessName, true); // until it's cleared from a live process
+            UpdateTick();
+            return pipeline;
+        }
+
+        private void StopProcessing(uint pid)
+        {
+            if (!_pipelines.Remove(pid, out var pipeline)) return;
+            bool alive = IsAlive(pid);
+            pipeline.Dispose(); // also gives the app back its normal output device, if it's still running
+            if (alive && !_pipelines.Values.Any(p => p.ProcessName.Equals(pipeline.ProcessName, StringComparison.OrdinalIgnoreCase)))
+                SetLeftoverRoute(pipeline.ProcessName, false);
+            UpdateTick();
+        }
+
+        private bool MasterOff => _savedWhileOff != null;
+
+        /// <summary>
+        /// Master switch. Off: stops every pipeline (each app gets its normal output back) but
+        /// remembers its settings. On: re-applies them to the apps that are still running.
+        /// </summary>
+        private void SetMasterOff(bool off)
+        {
+            if (off == MasterOff) return;
+            if (off)
+            {
+                _savedWhileOff = _pipelines.Values
+                    .Select(p => new SavedSource(p.ProcessId, p.Layout, p.VolumePercent, p.BassDb, p.MidDb, p.TrebleDb, p.PitchSemitones))
+                    .ToList();
+                foreach (uint pid in _pipelines.Keys.ToList())
+                    StopProcessing(pid);
+                foreach (var (id, mic) in _mics.ToList())
+                {
+                    mic.SetRouted(null); // MicSettings.Routed stays set, so Turn on brings it back
+                    ReleaseMicIfIdle(id);
+                }
+            }
+            else
+            {
+                _micFailed.Clear();
+                var saved = _savedWhileOff!;
+                _savedWhileOff = null;
+                foreach (var s in saved)
+                {
+                    try
+                    {
+                        var p = SetLayout(s.Pid, s.Layout)!;
+                        p.SetVolume(s.Volume);
+                        p.SetEq(s.Bass, s.Mid, s.Treble);
+                        p.SetPitch(s.Pitch);
+                    }
+                    catch { } // app exited or can't be processed any more - it just stays Original
+                }
+            }
+            UpdateMasterUi();
+            if (!off) ApplySavedMics();
+            _lastMicSignature = null;
+            if (Visible) RefreshSources();
+            if (Visible && MicsTab) RefreshMics();
+        }
+
+        private void UpdateMasterUi()
+        {
+            _btnMaster.Text = MasterOff ? "Turn on" : "All off";
+            _btnMaster.Variant = MasterOff ? ButtonVariant.Solid : ButtonVariant.Ghost;
+            _btnMaster.Invalidate();
+            _subtitle.Text = MasterOff
+                ? "Processing is off - every app plays normally. Turn on restores your settings."
+                : "Click an app to change its channel layout, EQ, pitch and volume.";
+            _subtitle.ForeColor = MasterOff ? Theme.Sage : Theme.InkMuted;
+            if (_trayMaster != null) _trayMaster.Checked = MasterOff;
+        }
+
+        /// <summary>Drops pipelines whose app has exited. Only runs while something is being processed.</summary>
+        private void PruneExitedApps()
+        {
+            foreach (uint pid in _pipelines.Keys.ToList())
+            {
+                if (!IsAlive(pid)) StopProcessing(pid);
+            }
+        }
+
+        // ---------------- Tabs ----------------
+
+        private void ShowTab(bool mics)
+        {
+            _appsPage.Visible = !mics;
+            _micsPage.Visible = mics;
+            _mascot.Image = mics ? _mascotMics : _mascotApps;
+            _mascot.Visible = _mascot.Image != null;
+            UpdateMascotCredit();
+            _tabApps.Variant = mics ? ButtonVariant.Ghost : ButtonVariant.Solid;
+            _tabMics.Variant = mics ? ButtonVariant.Solid : ButtonVariant.Ghost;
+            _tabApps.Invalidate();
+            _tabMics.Invalidate();
+            _lastMicSignature = null;
+            if (mics && Visible) RefreshMics();
+            else ClearMicCards();
+            UpdateMicMeterTimer();
+        }
+
+        // ---------------- Microphones ----------------
+
+        private void BuildMicPage()
+        {
+            _micsPage.Controls.Add(Heading("Microphones", 0));
+            _micsPage.Controls.Add(new Label
+            {
+                Text = "Up to 2 microphones. Each one keeps its own settings.",
+                Font = Theme.BodySmall, ForeColor = Theme.InkMuted, AutoSize = true, Location = new Point(22, 30)
+            });
+            _micCards.Location = new Point(20, 52);
+            _micCards.Size = new Size(684, 300);
+            _micCards.BackColor = Theme.Window;
+            _micsPage.Controls.Add(_micCards);
+            _micHint.Location = new Point(24, 356);
+            _micHint.Size = new Size(670, 100);
+            _micHint.ForeColor = Theme.InkMuted;
+            _micsPage.Controls.Add(_micHint);
+        }
+
+        private static bool IsVirtualCable(string name) =>
+            name.Contains("CABLE", StringComparison.OrdinalIgnoreCase) || name.Contains("VB-Audio", StringComparison.OrdinalIgnoreCase);
+
+        private MicSettings MicSettingsFor(string id) =>
+            _micSettings.TryGetValue(id, out var s) ? s : _micSettings[id] = MicSettings.Load(id);
+
+        private MMDevice? FindRender(string namePrefix) =>
+            _enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
+                .FirstOrDefault(d => DeviceNames.Of(d).StartsWith(namePrefix, StringComparison.OrdinalIgnoreCase));
+
+        // Two virtual cables are needed: one silent spot to park processed apps, one virtual mic. They must
+        // differ, or parked app audio would leak into the mic. Free setup: VB-CABLE + VB-Audio's Hi-Fi Cable.
+
+        /// <summary>Where processed apps' own audio is parked: Hi-Fi Cable if installed (leaving VB-CABLE free for the mic), else VB-CABLE.</summary>
+        private MMDevice? FindAppHoldingSpot() => FindRender("Hi-Fi Cable Input") ?? FindRender("CABLE Input");
+
+        /// <summary>
+        /// The virtual mic's playback side: CABLE-A (VB-CABLE A+B) if installed, else VB-CABLE - but only when
+        /// apps are parked on Hi-Fi Cable instead. Null means routing a mic would leak app audio, so it's blocked.
+        /// </summary>
+        private MMDevice? FindVirtualMicInput() =>
+            FindRender("CABLE-A Input") ?? (FindRender("Hi-Fi Cable Input") != null ? FindRender("CABLE Input") : null);
+
+        /// <summary>The recording device other apps pick as their microphone.</summary>
+        private static string VirtualMicName(MMDevice input) =>
+            DeviceNames.Of(input).StartsWith("CABLE-A", StringComparison.OrdinalIgnoreCase) ? "CABLE-A Output" : "CABLE Output";
+
+        private const string NeedSecondCable =
+            "To route a microphone, MKei needs a second virtual cable. Install VB-Audio's free Hi-Fi Cable " +
+            "(vb-audio.com/Cable → \"HiFiCableAsioBridgeSetup\", run as administrator) and restart Windows. " +
+            "MKei then parks apps on Hi-Fi Cable and makes \"CABLE Output\" your virtual mic.";
+
+        /// <summary>Real microphones, at most 2: running/routed ones first, then the default mic, then the rest.</summary>
+        private List<MMDevice> ListMics()
+        {
+            string? defaultId = null;
+            try
+            {
+                if (_enumerator.HasDefaultAudioEndpoint(DataFlow.Capture, Role.Communications))
+                    defaultId = _enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications).ID;
+            }
+            catch { }
+            return _enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active)
+                .Where(d => !IsVirtualCable(DeviceNames.Of(d)))
+                .OrderByDescending(d => _mics.ContainsKey(d.ID) || _routedMicIds.Contains(d.ID))
+                .ThenByDescending(d => d.ID == defaultId)
+                .Take(2)
+                .ToList();
+        }
+
+        private void LoadRoutedMics()
+        {
+            try
+            {
+                using var mics = Registry.CurrentUser.OpenSubKey($@"{SettingsKey}\Mics");
+                foreach (string id in mics?.GetSubKeyNames() ?? Array.Empty<string>())
+                    if (MicSettingsFor(id).Routed) _routedMicIds.Add(id);
+            }
+            catch { }
+        }
+
+        private void RefreshMics()
+        {
+            var mics = ListMics();
+            var virtualMic = FindVirtualMicInput();
+            string signature = $"{virtualMic?.ID}|{MasterOff}|" + string.Join("|", mics.Select(m =>
+                _mics.TryGetValue(m.ID, out var p) ? $"{m.ID}:{p.Routed}:{p.Monitoring}" : m.ID));
+            if (signature == _lastMicSignature) return; // nothing changed - skip the redraw
+            _lastMicSignature = signature;
+
+            ClearMicCards();
+            int y = 0;
+            foreach (var m in mics)
+            {
+                var card = MakeMicCard(m);
+                card.Location = new Point(0, y);
+                _micCards.Controls.Add(card);
+                y += 148;
+            }
+            _micHint.Text = mics.Count == 0
+                ? "No microphones found."
+                : virtualMic != null
+                    ? $"Routed microphones go to the virtual mic \"{VirtualMicName(virtualMic)}\" - pick it as your microphone in Discord, OBS or games. Two routed mics are mixed together."
+                    : NeedSecondCable + " Testing and settings work without it.";
+            UpdateMicMeterTimer();
+        }
+
+        private void ClearMicCards()
+        {
+            for (int i = _micCards.Controls.Count - 1; i >= 0; i--)
+                _micCards.Controls[i].Dispose();
+            _micMeters.Clear();
+            _lastMicSignature = null;
+        }
+
+        private Control MakeMicCard(MMDevice m)
+        {
+            string id = m.ID;
+            var s = MicSettingsFor(id);
+            _mics.TryGetValue(id, out var p);
+            bool routed = p?.Routed == true, testing = p?.Monitoring == true;
+
+            var card = new CardPanel { Size = new Size(680, 136), Padding = Padding.Empty };
+            string state = routed ? "Routed to the virtual mic"
+                : s.Routed && MasterOff ? "Routing paused - processing is off"
+                : s.Routed && _micFailed.Contains(id) ? "Couldn't route - see the note below the cards"
+                : "Not routed";
+            var track = new Panel { BackColor = Theme.TrackOff, Location = new Point(18, 64), Size = new Size(300, 8) };
+            var fill = new Panel { BackColor = Theme.Good, Size = new Size(0, 8) };
+            track.Controls.Add(fill);
+            _micMeters[id] = fill;
+
+            var value = new Label { Text = $"{s.Volume}%", ForeColor = Theme.Ink, BackColor = Theme.Card, AutoSize = false, Size = new Size(54, 20), Location = new Point(398, 92) };
+            var slider = new FlatSlider { Minimum = 0, Maximum = 200, Location = new Point(90, 86), Size = new Size(300, 28), BackColor = Theme.Card };
+            slider.Value = s.Volume;
+            slider.Scroll += (_, _) => { s.Volume = slider.Value; value.Text = $"{slider.Value}%"; };
+            slider.MouseUp += (_, _) => s.Save(id);
+
+            var route = new RoundedButton
+            {
+                Text = routed ? "Routed to virtual mic" : "Route to virtual mic",
+                Variant = routed ? ButtonVariant.Solid : ButtonVariant.Ghost,
+                Size = new Size(190, 32), Location = new Point(472, 12)
+            };
+            route.Click += (_, _) => ToggleMicRoute(m);
+            var test = new RoundedButton
+            {
+                Text = testing ? "Stop test" : "Test (hear yourself)",
+                Variant = testing ? ButtonVariant.Solid : ButtonVariant.Ghost,
+                Size = new Size(190, 32), Location = new Point(472, 52)
+            };
+            test.Click += (_, _) => ToggleMicTest(m);
+            var settings = new RoundedButton { Text = "Settings", Variant = ButtonVariant.Ghost, Size = new Size(190, 32), Location = new Point(472, 92) };
+            settings.Click += (_, _) => EditMic(m);
+
+            card.Controls.AddRange(new Control[]
+            {
+                new Label { Text = DeviceNames.Of(m), Font = Theme.Heading, ForeColor = Theme.Ink, BackColor = Theme.Card, AutoEllipsis = true, Location = new Point(18, 14), Size = new Size(440, 22) },
+                new Label { Text = state + (testing ? ", testing" : ""), Font = Theme.BodySmall, ForeColor = routed ? Theme.Good : Theme.InkMuted, BackColor = Theme.Card, Location = new Point(18, 38), Size = new Size(440, 18) },
+                track,
+                new Label { Text = "Volume", Font = Theme.Heading, ForeColor = Theme.InkMuted, BackColor = Theme.Card, AutoSize = true, Location = new Point(18, 90) },
+                slider, value, route, test, settings,
+            });
+            return card;
+        }
+
+        private void UpdateMicMeterTimer() => _micMeterTimer.Enabled = Visible && MicsTab && _mics.Count > 0;
+
+        private MicPipeline EnsureMic(MMDevice m)
+        {
+            if (_mics.TryGetValue(m.ID, out var p)) return p;
+            string id = m.ID;
+            p = new MicPipeline(m, MicSettingsFor(id));
+            p.Failed += _ => BeginInvoke(() =>
+            {
+                _micFailed.Add(id);
+                StopMic(id);
+                if (Visible && MicsTab) RefreshMics();
+            });
+            _mics[id] = p;
+            UpdateTick();
+            UpdateMicMeterTimer();
+            return p;
+        }
+
+        private void StopMic(string id)
+        {
+            if (_mics.Remove(id, out var p)) p.Dispose();
+            _lastMicSignature = null;
+            UpdateTick();
+            UpdateMicMeterTimer();
+        }
+
+        /// <summary>Stops capturing a mic nobody needs any more (not routed, not testing, not in the editor).</summary>
+        private void ReleaseMicIfIdle(string id)
+        {
+            if (_mics.TryGetValue(id, out var p) && !p.Routed && !p.Monitoring && _editingMicId != id)
+                StopMic(id);
+        }
+
+        private void ToggleMicRoute(MMDevice m)
+        {
+            string id = m.ID;
+            var s = MicSettingsFor(id);
+            if (!s.Routed && MasterOff)
+            {
+                if (MessageBox.Show(this, "Processing is switched off. Turn it back on?", "Processing is off", MessageBoxButtons.YesNo) != DialogResult.Yes)
+                    return;
+                SetMasterOff(false);
+            }
+            try
+            {
+                if (!s.Routed)
+                {
+                    var virtualMic = FindVirtualMicInput() ?? throw new InvalidOperationException(NeedSecondCable);
+                    EnsureMic(m).SetRouted(virtualMic);
+                    s.Routed = true;
+                }
+                else
+                {
+                    s.Routed = false;
+                    if (_mics.TryGetValue(id, out var p)) p.SetRouted(null);
+                    ReleaseMicIfIdle(id);
+                }
+            }
+            catch (Exception ex)
+            {
+                s.Routed = false;
+                ReleaseMicIfIdle(id);
+                MessageBox.Show(this, ex.Message, "Couldn't route this microphone");
+            }
+            s.Save(id);
+            if (s.Routed) _routedMicIds.Add(id); else _routedMicIds.Remove(id);
+            _micFailed.Remove(id);
+            _lastMicSignature = null;
+            RefreshMics();
+            UpdateTick();
+        }
+
+        private void ToggleMicTest(MMDevice m)
+        {
+            try
+            {
+                var p = EnsureMic(m);
+                p.SetMonitoring(!p.Monitoring);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Couldn't test this microphone");
+            }
+            ReleaseMicIfIdle(m.ID);
+            _lastMicSignature = null;
+            RefreshMics();
+        }
+
+        private void EditMic(MMDevice m)
+        {
+            MicPipeline p;
+            try { p = EnsureMic(m); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Couldn't open this microphone");
+                return;
+            }
+            _editingMicId = m.ID;
+            using (var editor = new MicEditor(DeviceNames.Of(m), p))
+                editor.ShowDialog(this);
+            _editingMicId = null;
+            p.Settings.Save(m.ID);
+            ReleaseMicIfIdle(m.ID);
+            _lastMicSignature = null;
+            if (MicsTab) RefreshMics();
+        }
+
+        /// <summary>
+        /// Re-routes mics saved as routed that aren't running (startup, replugged, or processing
+        /// turned back on). Free when everything saved is already running.
+        /// </summary>
+        private void ApplySavedMics()
+        {
+            if (MasterOff || _routedMicIds.Count == 0) return;
+            if (_routedMicIds.All(id => _mics.TryGetValue(id, out var running) && running.Routed)) return;
+
+            var present = ListMics();
+            _micFailed.RemoveWhere(id => present.All(m => m.ID != id)); // unplugged → try again once it's back
+            MMDevice? virtualMic = null;
+            foreach (var m in present)
+            {
+                if (!_routedMicIds.Contains(m.ID) || _micFailed.Contains(m.ID)) continue;
+                if (_mics.TryGetValue(m.ID, out var running) && running.Routed) continue;
+                try
+                {
+                    virtualMic ??= FindVirtualMicInput() ?? throw new InvalidOperationException("No virtual mic");
+                    EnsureMic(m).SetRouted(virtualMic);
+                    _lastMicSignature = null;
+                }
+                catch
+                {
+                    _micFailed.Add(m.ID);
+                    ReleaseMicIfIdle(m.ID);
+                }
+            }
+        }
+
+        // ---------------- Tray + settings ----------------
+
         private void InitializeTrayIcon()
         {
-            _trayMenu = new ContextMenuStrip();
-
-            _trayMenu.Items.Add("Open", null, (s, e) =>
-            {
-                Show();
-                WindowState = FormWindowState.Normal;
-                ShowInTaskbar = true;
-                Activate();
-            });
-
-            var refreshRouting = new ToolStripMenuItem("Refresh", null, (s, e) => AppRouterForm.RefreshRouting());
-            _trayMenu.Items.Add(refreshRouting);
-
-            _trayMenu.Items.Add("Exit", null, (s, e) =>
+            var trayMenu = new ContextMenuStrip();
+            trayMenu.Items.Add("Open", null, (_, _) => RestoreFromTray());
+            _trayMaster = new ToolStripMenuItem("Processing off", null, (_, _) => SetMasterOff(!MasterOff));
+            trayMenu.Items.Add(_trayMaster);
+            trayMenu.Items.Add("Exit", null, (_, _) =>
             {
                 _actuallyClosing = true;
                 _trayIcon!.Visible = false;
                 Close();
             });
+            _trayIcon = new NotifyIcon { Icon = Icon, Text = "MKei", Visible = true, ContextMenuStrip = trayMenu };
+            _trayIcon.DoubleClick += (_, _) => RestoreFromTray();
+        }
 
-            _trayIcon = new NotifyIcon
+        private void RestoreFromTray()
+        {
+            Show();
+            WindowState = FormWindowState.Normal;
+            ShowInTaskbar = true;
+            Activate();
+        }
+
+        // ---------------- Mascot ----------------
+
+        /// <summary>Custom mascots live in the user's profile, so they survive restarts and updates to the exe.</summary>
+        private static string CustomMascotFolder =>
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MKei", "Mascot");
+
+        private enum MascotPage { Apps, Mics }
+
+        private static string FileStem(MascotPage page) => page == MascotPage.Apps ? "apps" : "mics";
+
+        /// <summary>The page's own upload, else a single upload saved before per-page mascots existed (it covers both).</summary>
+        private static string? CustomMascotPath(MascotPage page)
+        {
+            try
             {
-                Icon = this.Icon,
-                Text = "MKei",
-                Visible = true,
-                ContextMenuStrip = _trayMenu
+                if (!Directory.Exists(CustomMascotFolder)) return null;
+                return Directory.GetFiles(CustomMascotFolder, FileStem(page) + ".*").FirstOrDefault()
+                    ?? Directory.GetFiles(CustomMascotFolder, "custom.*").FirstOrDefault();
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Settings → Mascot → Apps page / Microphones page: upload your own image, or go back to the theme's.</summary>
+        private ToolStripMenuItem CreateMascotMenu()
+        {
+            var mascot = new ToolStripMenuItem("Mascot");
+            foreach (var (page, label) in new[] { (MascotPage.Apps, "Apps page"), (MascotPage.Mics, "Microphones page") })
+            {
+                var item = new ToolStripMenuItem(label);
+                item.DropDownItems.Add("Upload image…", null, (_, _) => UploadMascot(page));
+                item.DropDownItems.Add(new ToolStripMenuItem("Use the theme's", null, (_, _) => ResetMascot(page))
+                {
+                    Enabled = CustomMascotPath(page) != null
+                });
+                mascot.DropDownItems.Add(item);
+            }
+            return mascot;
+        }
+
+        private void UploadMascot(MascotPage page)
+        {
+            using var dialog = new OpenFileDialog
+            {
+                Title = page == MascotPage.Apps ? "Choose a mascot for the Apps page" : "Choose a mascot for the Microphones page",
+                Filter = "Images (*.png;*.jpg;*.jpeg;*.gif;*.bmp)|*.png;*.jpg;*.jpeg;*.gif;*.bmp",
             };
-
-            _trayIcon.DoubleClick += (s, e) =>
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            try
             {
-                Show();
-                WindowState = FormWindowState.Normal;
-                ShowInTaskbar = true;
-                Activate();
+                if (new FileInfo(dialog.FileName).Length > 25 * 1024 * 1024)
+                    throw new InvalidOperationException("That image is over 25 MB. Choose a smaller one.");
+                using (LoadImageUnlocked(dialog.FileName)) { } // proves it's an image Windows can read before replacing anything
+
+                Directory.CreateDirectory(CustomMascotFolder);
+                SplitSharedMascot();
+                foreach (var old in Directory.GetFiles(CustomMascotFolder, FileStem(page) + ".*")) File.Delete(old);
+                File.Copy(dialog.FileName, Path.Combine(CustomMascotFolder, FileStem(page) + Path.GetExtension(dialog.FileName).ToLowerInvariant()));
+                RebuildMascots();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Couldn't use that image");
+            }
+        }
+
+        private void ResetMascot(MascotPage page)
+        {
+            try
+            {
+                SplitSharedMascot();
+                foreach (var old in Directory.GetFiles(CustomMascotFolder, FileStem(page) + ".*")) File.Delete(old);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Couldn't remove the custom mascot");
+            }
+            RebuildMascots();
+        }
+
+        /// <summary>
+        /// Turns a single upload from before per-page mascots (custom.*, shown on both pages) into one copy per
+        /// page, so changing one page keeps the other as it was.
+        /// </summary>
+        private static void SplitSharedMascot()
+        {
+            if (!Directory.Exists(CustomMascotFolder)) return;
+            string? shared = Directory.GetFiles(CustomMascotFolder, "custom.*").FirstOrDefault();
+            if (shared == null) return;
+            foreach (var page in new[] { MascotPage.Apps, MascotPage.Mics })
+                if (!Directory.GetFiles(CustomMascotFolder, FileStem(page) + ".*").Any())
+                    File.Copy(shared, Path.Combine(CustomMascotFolder, FileStem(page) + Path.GetExtension(shared)));
+            File.Delete(shared);
+        }
+
+        /// <summary>Reads an image without keeping the file locked (so it can be replaced or deleted later).</summary>
+        private static Image LoadImageUnlocked(string path)
+        {
+            using var stream = new MemoryStream(File.ReadAllBytes(path));
+            using var image = Image.FromStream(stream);
+            return new Bitmap(image);
+        }
+
+        private static Image? LoadCustomMascot(MascotPage page)
+        {
+            if (CustomMascotPath(page) is not string path) return null;
+            try { return LoadImageUnlocked(path); }
+            catch { return null; } // unreadable now - fall back to the theme's
+        }
+
+        /// <summary>Fits each page's mascot (your upload, else the theme's) to the mascot slot, once.</summary>
+        private void RebuildMascots()
+        {
+            var oldApps = _mascotApps;
+            var oldMics = _mascotMics;
+            Size box = _mascot.ClientSize;
+            using (var apps = LoadCustomMascot(MascotPage.Apps))
+            using (var mics = LoadCustomMascot(MascotPage.Mics))
+            {
+                _customApps = apps != null;
+                _customMics = mics != null;
+                _mascotApps = FitMascot(apps ?? Theme.MascotApps, box);
+                _mascotMics = FitMascot(mics ?? Theme.MascotMics ?? Theme.MascotApps, box);
+            }
+            _mascot.Image = MicsTab ? _mascotMics : _mascotApps;
+            _mascot.Visible = _mascot.Image != null;
+            UpdateMascotCredit();
+            oldApps?.Dispose();
+            oldMics?.Dispose();
+        }
+
+        /// <summary>Hover credit for the mascot shown (from the theme's --mascot-*-credit); none for your own upload.</summary>
+        private void UpdateMascotCredit()
+        {
+            string? credit = MicsTab
+                ? (_customMics ? null : Theme.MascotMics != null ? Theme.MascotMicsCredit : Theme.MascotAppsCredit)
+                : (_customApps ? null : Theme.MascotAppsCredit);
+            _mascotCredit.SetToolTip(_mascot, credit ?? "");
+        }
+
+        /// <summary>
+        /// Scales the whole image into the box (never cropped, never enlarged), standing at the bottom,
+        /// resampled once at high quality to the exact displayed size. Pictures with an opaque background
+        /// get a thin frame, like a forum avatar; cut-outs with transparency float on the sidebar.
+        /// </summary>
+        internal static Image? FitMascot(Image? source, Size box)
+        {
+            if (source == null || box.Width <= 0 || box.Height <= 0) return null;
+            var bitmap = source as Bitmap ?? new Bitmap(source);
+            bool framed = new[] { (0, 0), (bitmap.Width - 1, 0), (0, bitmap.Height - 1), (bitmap.Width - 1, bitmap.Height - 1) }
+                .All(c => bitmap.GetPixel(c.Item1, c.Item2).A == 255);
+            if (bitmap != source) bitmap.Dispose();
+
+            const int margin = 10, pad = 4; // frame inset from the sidebar edges, and picture inset inside the frame
+            int room = framed ? margin + pad : 0;
+            double scale = Math.Min(1.0, Math.Min((box.Width - 2.0 * room) / source.Width, (box.Height - 2.0 * room) / source.Height));
+            int w = Math.Max(1, (int)Math.Round(source.Width * scale)), h = Math.Max(1, (int)Math.Round(source.Height * scale));
+            var dest = new Rectangle((box.Width - w) / 2, box.Height - h - room, w, h);
+
+            var fitted = new Bitmap(box.Width, box.Height);
+            using var g = Graphics.FromImage(fitted);
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.CompositingQuality = CompositingQuality.HighQuality;
+            if (framed)
+            {
+                var frame = Rectangle.Inflate(dest, pad, pad);
+                using (var fill = new SolidBrush(Theme.Card)) g.FillRectangle(fill, frame);
+                using (var edge = new Pen(Theme.CardBorder)) g.DrawRectangle(edge, frame.X, frame.Y, frame.Width - 1, frame.Height - 1);
+            }
+            using (var attributes = new System.Drawing.Imaging.ImageAttributes())
+            {
+                attributes.SetWrapMode(WrapMode.TileFlipXY); // no dark fringe at the edges when downscaling
+                g.DrawImage(source, dest, 0, 0, source.Width, source.Height, GraphicsUnit.Pixel, attributes);
+            }
+            return fitted;
+        }
+
+        /// <summary>Settings → Theme: built-ins, imported themes, import a .css, open the themes folder.</summary>
+        private ToolStripMenuItem CreateThemeMenu()
+        {
+            var theme = new ToolStripMenuItem("Theme");
+            string current = Theme.Saved;
+            void Add(string label, string themeRef) =>
+                theme.DropDownItems.Add(new ToolStripMenuItem(label, null, (_, _) => SwitchTheme(themeRef))
+                {
+                    Checked = string.Equals(current, themeRef, StringComparison.OrdinalIgnoreCase)
+                });
+
+            foreach (var name in Theme.BuiltIn) Add(name, "builtin:" + name);
+            var imported = Theme.Imported();
+            if (imported.Count > 0) theme.DropDownItems.Add(new ToolStripSeparator());
+            foreach (var (name, path) in imported) Add(name, path);
+            theme.DropDownItems.Add(new ToolStripSeparator());
+            theme.DropDownItems.Add("Import theme file…", null, (_, _) => ImportTheme());
+            theme.DropDownItems.Add("Open themes folder", null, (_, _) => OpenFolder(Theme.ThemesFolder));
+            return theme;
+        }
+
+        /// <summary>
+        /// Opens a folder in File Explorer. Launches explorer.exe with the path: shell-opening the folder path
+        /// itself silently did nothing from MKei on this PC.
+        /// </summary>
+        private void OpenFolder(string folder)
+        {
+            try
+            {
+                Directory.CreateDirectory(folder);
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = false });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"{ex.Message}\n\nThe folder is: {folder}", "Couldn't open the folder");
+            }
+        }
+
+        private void ImportTheme()
+        {
+            using var dialog = new OpenFileDialog
+            {
+                Title = "Import an MKei theme",
+                Filter = "Theme files (*.css)|*.css",
             };
-        }
-
-        private static bool LoadMinimizeToTrayPreference()
-        {
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
             try
             {
-                using var key = Registry.CurrentUser.OpenSubKey(SettingsKey);
-                return key?.GetValue("MinimizeToTray") is not int value || value != 0;
+                SwitchTheme(Theme.Import(dialog.FileName));
             }
-            catch { return true; }
-        }
-
-        private void LoadPlaybackPreferences()
-        {
-            try
+            catch (Exception ex)
             {
-                using var key = Registry.CurrentUser.OpenSubKey(SettingsKey);
-                if (key == null) return;
-                _forceMono = Convert.ToInt32(key.GetValue("ForceMono", 1)) != 0;
-                _volume = Math.Clamp(Convert.ToInt32(key.GetValue("Volume", 100)), 0, 100) / 100f;
-                _savedInputId = key.GetValue("InputDevice") as string;
-                _savedOutputId = key.GetValue("OutputDevice") as string;
-                _autoRefreshEnabled = Convert.ToInt32(key.GetValue("AutoRefreshEnabled", 0)) != 0;
-                _autoRefreshHours = Math.Clamp(Convert.ToInt32(key.GetValue("AutoRefreshHours", 0)), 0, 23);
-                _autoRefreshMinutes = Math.Clamp(Convert.ToInt32(key.GetValue("AutoRefreshMinutes", 0)), 0, 59);
-                if (_autoRefreshHours == 0 && _autoRefreshMinutes == 0)
-                    _autoRefreshEnabled = false;
+                MessageBox.Show(this, ex.Message, "Couldn't import that theme");
             }
-            catch { }
         }
 
-        private void SavePlaybackPreferences()
+        /// <summary>Saves the theme choice and offers to restart, since the window is built from the theme at startup.</summary>
+        private void SwitchTheme(string themeRef)
         {
-            if (!_settingsReady) return;
-            try
-            {
-                using var key = Registry.CurrentUser.CreateSubKey(SettingsKey);
-                key?.SetValue("ForceMono", chkMono.Checked ? 1 : 0, RegistryValueKind.DWord);
-                key?.SetValue("Volume", trackVolume.Value, RegistryValueKind.DWord);
-                key?.SetValue("InputDevice", (cmbInput.SelectedItem as DevItem)?.Device.ID ?? "", RegistryValueKind.String);
-                key?.SetValue("OutputDevice", (cmbOutput.SelectedItem as DevItem)?.Device.ID ?? "", RegistryValueKind.String);
-                key?.SetValue("AutoRefreshEnabled", _autoRefreshEnabled ? 1 : 0, RegistryValueKind.DWord);
-                key?.SetValue("AutoRefreshHours", _autoRefreshHours, RegistryValueKind.DWord);
-                key?.SetValue("AutoRefreshMinutes", _autoRefreshMinutes, RegistryValueKind.DWord);
-            }
-            catch { }
-        }
-
-        private void BtnSettings_Click(object? sender, EventArgs e)
-        {
-            _settingsMenu ??= CreateSettingsMenu();
-            _settingsMenu.Show(btnSettings, new Point(0, btnSettings.Height));
+            Theme.Saved = themeRef;
+            if (MessageBox.Show(this, "MKei restarts to apply the theme. Restart now?", "Theme", MessageBoxButtons.YesNo) != DialogResult.Yes)
+                return;
+            // The new copy waits for this one to exit (and hand routes back) before taking the single-instance lock.
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"--after {Environment.ProcessId}") { UseShellExecute = false });
+            _actuallyClosing = true;
+            _trayIcon!.Visible = false;
+            Close();
         }
 
         private ContextMenuStrip CreateSettingsMenu()
@@ -168,327 +1330,114 @@ namespace MKei
             menu.Items.Add(new ToolStripLabel("When the window is closed"));
             var minimize = new ToolStripMenuItem("Minimize to system tray");
             var close = new ToolStripMenuItem("Fully close MKei");
-            void UpdateChecks()
+            minimize.Click += (_, _) => { _minimizeToTray = true; SaveSettings(); };
+            close.Click += (_, _) => { _minimizeToTray = false; SaveSettings(); };
+            menu.Items.Add(minimize);
+            menu.Items.Add(close);
+            menu.Items.Add(new ToolStripSeparator());
+            var autostart = new ToolStripMenuItem("Start with Windows (in the tray)");
+            autostart.Click += (_, _) => SetAutostart(!IsAutostartOn());
+            menu.Items.Add(autostart);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(CreateThemeMenu());
+            menu.Items.Add(CreateMascotMenu());
+            menu.Opening += (_, _) =>
             {
                 minimize.Checked = _minimizeToTray;
                 close.Checked = !_minimizeToTray;
-            }
-            minimize.Click += (_, _) => SetMinimizeToTray(true, minimize, close);
-            close.Click += (_, _) => SetMinimizeToTray(false, minimize, close);
-            menu.Items.Add(minimize);
-            menu.Items.Add(close);
-
-            menu.Items.Add(new ToolStripSeparator());
-            var autoRefresh = new ToolStripMenuItem("Auto-refresh") { Checked = _autoRefreshEnabled };
-            autoRefresh.Click += (_, _) =>
-            {
-                if (!_autoRefreshEnabled && _autoRefreshHours == 0 && _autoRefreshMinutes == 0)
-                {
-                    SetAutoRefreshInterval(enableAfter: true);
-                    return;
-                }
-                _autoRefreshEnabled = !_autoRefreshEnabled;
-                autoRefresh.Checked = _autoRefreshEnabled;
-                ConfigureAutoRefreshTimer();
-                SavePlaybackPreferences();
+                autostart.Checked = IsAutostartOn();
             };
-            var interval = new ToolStripMenuItem("Set interval…", null, (_, _) => SetAutoRefreshInterval());
-            menu.Items.Add(autoRefresh);
-            menu.Items.Add(interval);
-            UpdateChecks();
-            menu.Opening += (_, _) => UpdateChecks();
             return menu;
         }
 
-        private void SetAutoRefreshInterval(bool enableAfter = false)
+        // ---------------- Autostart ----------------
+        // The Windows "Run" entry is the only place this setting lives, so it's off unless the user turns it on.
+
+        private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private static string AutostartCommand => $"\"{Environment.ProcessPath}\" --tray";
+
+        private static bool IsAutostartOn()
         {
-            using var dialog = new Form
+            try
             {
-                Text = "Auto-refresh interval",
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                StartPosition = FormStartPosition.CenterParent,
-                ClientSize = new Size(300, 112),
-                MinimizeBox = false,
-                MaximizeBox = false,
-                ShowInTaskbar = false,
-                BackColor = Theme.Window,
-                ForeColor = Theme.Ink,
-                Font = Theme.Body
-            };
-            var hours = new NumericUpDown { Minimum = 0, Maximum = 23, Value = _autoRefreshHours, Location = new Point(20, 20), Width = 70 };
-            var minutes = new NumericUpDown { Minimum = 0, Maximum = 59, Value = _autoRefreshMinutes, Location = new Point(150, 20), Width = 70 };
-            dialog.Controls.Add(new Label { Text = "Hours", AutoSize = true, Location = new Point(95, 23), ForeColor = Theme.Ink });
-            dialog.Controls.Add(new Label { Text = "Minutes", AutoSize = true, Location = new Point(225, 23), ForeColor = Theme.Ink });
-            dialog.Controls.Add(hours);
-            dialog.Controls.Add(minutes);
-            var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(190, 70), Width = 80 };
-            dialog.Controls.Add(ok);
-            dialog.AcceptButton = ok;
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            _autoRefreshHours = (int)hours.Value;
-            _autoRefreshMinutes = (int)minutes.Value;
-            if (enableAfter && (_autoRefreshHours > 0 || _autoRefreshMinutes > 0))
-                _autoRefreshEnabled = true;
-            if (_autoRefreshHours == 0 && _autoRefreshMinutes == 0)
-                _autoRefreshEnabled = false;
-            ConfigureAutoRefreshTimer();
-            SavePlaybackPreferences();
-            _settingsMenu?.Close();
-            _settingsMenu?.Dispose();
-            _settingsMenu = null;
+                using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+                return key?.GetValue("MKei") is string;
+            }
+            catch { return false; }
         }
 
-        private void ConfigureAutoRefreshTimer()
+        private void SetAutostart(bool on)
         {
-            long milliseconds = ((long)_autoRefreshHours * 60 + _autoRefreshMinutes) * 60_000;
-            if (_autoRefreshEnabled && milliseconds > 0)
+            try
             {
-                _autoRefreshTimer.Interval = (int)Math.Min(milliseconds, int.MaxValue);
-                _autoRefreshTimer.Start();
+                using var key = Registry.CurrentUser.CreateSubKey(RunKey);
+                if (on) key.SetValue("MKei", AutostartCommand);
+                else key.DeleteValue("MKei", throwOnMissingValue: false);
             }
-            else
+            catch (Exception ex)
             {
-                _autoRefreshTimer.Stop();
+                MessageBox.Show(this, ex.Message, "Couldn't change Start with Windows");
             }
         }
 
-        private void SetMinimizeToTray(bool value, ToolStripMenuItem minimize, ToolStripMenuItem close)
+        /// <summary>
+        /// Release builds get a new file name each build, so a Run entry from an older build would
+        /// start the old exe. If autostart is on, point it at whichever exe is running now.
+        /// </summary>
+        private static void RetargetAutostart()
         {
-            _minimizeToTray = value;
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
+                if (key?.GetValue("MKei") is string current && current != AutostartCommand)
+                    key.SetValue("MKei", AutostartCommand);
+            }
+            catch { }
+        }
+
+        private void LoadSettings()
+        {
+            RetargetAutostart();
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(SettingsKey);
+                _minimizeToTray = Convert.ToInt32(key?.GetValue("MinimizeToTray", 1) ?? 1) != 0;
+            }
+            catch { }
+        }
+
+        private void SaveSettings()
+        {
             try
             {
                 using var key = Registry.CurrentUser.CreateSubKey(SettingsKey);
-                key?.SetValue("MinimizeToTray", value ? 1 : 0, RegistryValueKind.DWord);
+                key.SetValue("MinimizeToTray", _minimizeToTray ? 1 : 0, RegistryValueKind.DWord);
             }
             catch { }
-            minimize.Checked = value;
-            close.Checked = !value;
-        }
-        private void LoadDevices()
-        {
-            cmbInput.Items.Clear();
-            foreach (var dev in _devEnum.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
-                cmbInput.Items.Add(new DevItem(dev));
-
-            var cable = _devEnum.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active)
-                .FirstOrDefault(d => d.FriendlyName.IndexOf("CABLE Output", StringComparison.OrdinalIgnoreCase) >= 0);
-
-            if (cable != null)
-                cmbInput.SelectedItem = cmbInput.Items.Cast<DevItem>().First(x => x.Device.ID == cable.ID);
-            else if (cmbInput.Items.Count > 0)
-                cmbInput.SelectedIndex = 0;
-
-            cmbOutput.Items.Clear();
-            foreach (var dev in _devEnum.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
-                cmbOutput.Items.Add(new DevItem(dev));
-
-            var defOut = _devEnum.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-            if (defOut != null)
-                cmbOutput.SelectedItem = cmbOutput.Items.Cast<DevItem>().FirstOrDefault(x => x.Device.ID == defOut.ID)
-                                         ?? (cmbOutput.Items.Count > 0 ? cmbOutput.Items[0] : null);
-
-            if (_savedInputId != null)
-                cmbInput.SelectedItem = cmbInput.Items.Cast<DevItem>().FirstOrDefault(x => x.Device.ID == _savedInputId) ?? cmbInput.SelectedItem;
-            if (_savedOutputId != null)
-                cmbOutput.SelectedItem = cmbOutput.Items.Cast<DevItem>().FirstOrDefault(x => x.Device.ID == _savedOutputId) ?? cmbOutput.SelectedItem;
-        }
-
-        private void btnStart_Click(object sender, EventArgs e)
-        {
-            if (_capture != null) return;
-
-            _inDev = (cmbInput.SelectedItem as DevItem)?.Device;
-            _outDev = (cmbOutput.SelectedItem as DevItem)?.Device;
-
-            if (_inDev == null || _outDev == null)
-            {
-                MessageBox.Show("Select valid input and output devices.");
-                return;
-            }
-
-            _capture = new WasapiCapture(_inDev);
-            _fmt = _capture.WaveFormat;
-            _buffer = new BufferedWaveProvider(_fmt) { DiscardOnBufferOverflow = true };
-
-            _capture.DataAvailable += (s, a) =>
-            {
-                if (_buffer == null || _fmt == null) return;
-
-                if (_forceMono && _fmt.Channels >= 2)
-                {
-                    if (_fmt.Encoding == WaveFormatEncoding.IeeeFloat)
-                    {
-                        int frameCount = a.BytesRecorded / _fmt.BlockAlign;
-                        float[] input = new float[a.BytesRecorded / 4];
-                        Buffer.BlockCopy(a.Buffer, 0, input, 0, a.BytesRecorded);
-
-                        float[] output = new float[frameCount * 2];
-
-                        int index = 0;
-                        for (int i = 0; i < frameCount; i++)
-                        {
-                            float l = input[index++];
-                            float r = (_fmt.Channels > 1) ? input[index++] : l;
-
-                            float m = 0.5f * (l + r) * _volume;
-
-                            output[i * 2] = m;
-                            output[i * 2 + 1] = m;
-
-                            for (int c = 2; c < _fmt.Channels; c++) index++;
-                        }
-
-                        byte[] outBytes = new byte[output.Length * 4];
-                        Buffer.BlockCopy(output, 0, outBytes, 0, outBytes.Length);
-                        _buffer.AddSamples(outBytes, 0, outBytes.Length);
-                    }
-                    else if (_fmt.BitsPerSample == 16)
-                    {
-                        int frames = a.BytesRecorded / _fmt.BlockAlign;
-                        byte[] outBytes = new byte[frames * 4];
-
-                        int inOffset = 0;
-                        int outOffset = 0;
-
-                        for (int i = 0; i < frames; i++)
-                        {
-                            short l = BitConverter.ToInt16(a.Buffer, inOffset);
-                            short r = (_fmt.Channels > 1) ? BitConverter.ToInt16(a.Buffer, inOffset + 2) : l;
-
-                            int m = (int)(((l + r) / 2f) * _volume);
-                            short ms = (short)m;
-
-                            outBytes[outOffset] = (byte)(ms & 0xFF);
-                            outBytes[outOffset + 1] = (byte)((ms >> 8) & 0xFF);
-                            outBytes[outOffset + 2] = (byte)(ms & 0xFF);
-                            outBytes[outOffset + 3] = (byte)((ms >> 8) & 0xFF);
-
-                            inOffset += _fmt.BlockAlign;
-                            outOffset += 4;
-                        }
-
-                        _buffer.AddSamples(outBytes, 0, outBytes.Length);
-                    }
-                }
-                else
-                {
-                    if (_fmt.Encoding == WaveFormatEncoding.IeeeFloat)
-                    {
-                        float[] samples = new float[a.BytesRecorded / 4];
-                        Buffer.BlockCopy(a.Buffer, 0, samples, 0, a.BytesRecorded);
-
-                        for (int i = 0; i < samples.Length; i++)
-                            samples[i] *= _volume;
-
-                        byte[] outBytes = new byte[a.BytesRecorded];
-                        Buffer.BlockCopy(samples, 0, outBytes, 0, outBytes.Length);
-                        _buffer.AddSamples(outBytes, 0, outBytes.Length);
-                    }
-                    else if (_fmt.BitsPerSample == 16)
-                    {
-                        byte[] outBytes = new byte[a.BytesRecorded];
-
-                        for (int i = 0; i < a.BytesRecorded; i += 2)
-                        {
-                            short sample = BitConverter.ToInt16(a.Buffer, i);
-                            sample = (short)(sample * _volume);
-
-                            outBytes[i] = (byte)(sample & 0xFF);
-                            outBytes[i + 1] = (byte)((sample >> 8) & 0xFF);
-                        }
-
-                        _buffer.AddSamples(outBytes, 0, outBytes.Length);
-                    }
-                    else
-                    {
-                        _buffer.AddSamples(a.Buffer, 0, a.BytesRecorded);
-                    }
-                }
-            };
-
-            _capture.StartRecording();
-
-            _playback = new WasapiOut(_outDev, AudioClientShareMode.Shared, true, 25);
-            _playback.Init(_buffer);
-            _playback.Play();
-
-            IsCaptureRunning = true;
-
-            statusPill.SetState("Running", Theme.Sage);
-        }
-
-        private void btnStop_Click(object sender, EventArgs e)
-        {
-            StopAudio();
-        }
-
-        private void chkMono_CheckedChanged(object sender, EventArgs e)
-        {
-            _forceMono = chkMono.Checked;
-            SavePlaybackPreferences();
-        }
-
-        private void trackVolume_Scroll(object sender, EventArgs e)
-        {
-            _volume = (float)Math.Pow(trackVolume.Value / 100f, 2);
-            lblVolume.Text = $"VOLUME  ·  {trackVolume.Value}%";
-            SavePlaybackPreferences();
-        }
-
-        private void BtnCurrentApps_Click(object sender, EventArgs e)
-        {
-            AppRouterForm.OpenSingleInstance();
-        }
-
-        private void StopAudio()
-        {
-            try { _playback?.Stop(); } catch { }
-            try { _capture?.StopRecording(); } catch { }
-
-            _playback?.Dispose();
-            _capture?.Dispose();
-
-            _playback = null;
-            _capture = null;
-            _buffer = null;
-            _fmt = null;
-
-            IsCaptureRunning = false;
-
-            statusPill.SetState("Stopped", Theme.InkFaint);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (!_actuallyClosing && _minimizeToTray &&
-                e.CloseReason == CloseReason.UserClosing)
+            if (!_actuallyClosing && _minimizeToTray && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
-
                 Hide();
                 ShowInTaskbar = false;
-                _trayIcon?.ShowBalloonTip(
-                    2000,
-                    "MKei",
-                    "Still running in system tray.",
-                    ToolTipIcon.Info);
-
+                _trayIcon?.ShowBalloonTip(2000, "MKei", _pipelines.Count > 0
+                    ? $"Still processing {_pipelines.Count} app(s) from the system tray."
+                    : "Still running in the system tray.", ToolTipIcon.Info);
                 return;
             }
+
+            foreach (uint pid in _pipelines.Keys.ToList())
+                StopProcessing(pid); // hands every app back its normal output before exit
+            foreach (var mic in _mics.Values) mic.Dispose();
+            _mics.Clear();
+            _micMeterTimer.Dispose();
             _trayIcon?.Dispose();
             _settingsMenu?.Dispose();
-            _autoRefreshTimer.Dispose();
-
-            StopAudio();
-
+            _tick.Dispose();
             base.OnFormClosing(e);
-        }
-
-        private class DevItem
-        {
-            public MMDevice Device { get; }
-            public DevItem(MMDevice d) { Device = d; }
-            public override string ToString() => Device.FriendlyName;
         }
     }
 }

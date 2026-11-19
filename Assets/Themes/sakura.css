@@ -1,0 +1,36 @@
+/*
+  MKei theme: Sakura
+  A pastel anime-forum skin in the style of mid-2000s phpBB/Invision boards:
+  blush paper, pink posts and section bars, Verdana, softly rounded corners.
+  Anything left out falls back to Futaba; see futaba.css for every variable.
+*/
+:root {
+  --paper: #FFF7FA;
+  --post: #FCE4EE;
+  --post-edge: #F2B8CC;
+  --sidebar: #FDEEF4;
+
+  --ink: #6B2C47;
+  --ink-muted: #9A6278;
+  --ink-faint: #C49AAB;
+
+  --accent: #D9578A;
+  --accent-dark: #B23E6C;
+  --accent-ink: #FFFFFF;
+  --accent-tint: #F8CFE0;
+  --good: #3F8FC4;
+  --track: #F2C9D8;
+
+  --bar: #F5A9C6;
+  --bar-ink: #FFFFFF;
+
+  --font: "Verdana";
+  --font-size: 8.5;
+  --radius: 6;
+  --button-radius: 4;
+
+  --mascot-apps: url("Hyou-chan.png");
+  --mascot-apps-credit: "Hyou-chan by Brianna Floss (CC BY 3.0)";
+  --mascot-mics: url("Kasane_Teto_official_Sen.png");
+  --mascot-mics-credit: "Kasane Teto (c) TWINDRILL, official illustration by 線 (PCL)";
+}

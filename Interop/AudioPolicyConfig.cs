@@ -127,15 +127,15 @@ namespace MKei
             }
         }
 
-        /// <summary>Reads back the process's currently persisted device for the given role, or null if none is set / not supported.</summary>
-        public static string? GetAppDevice(uint processId, ERole role = ERole.eMultimedia)
+        /// <summary>Reads back the process's currently persisted (multimedia) device, or null if none is set / not supported.</summary>
+        public static string? GetAppDevice(uint processId)
         {
             if (!IsSupported) return null;
 
             var factory = GetFactory();
             try
             {
-                int hr = factory.GetPersistedDefaultAudioEndpoint(processId, EDataFlow.eRender, role, out IntPtr deviceIdHString);
+                int hr = factory.GetPersistedDefaultAudioEndpoint(processId, EDataFlow.eRender, ERole.eMultimedia, out IntPtr deviceIdHString);
                 if (hr != 0 || deviceIdHString == IntPtr.Zero)
                     return null;
 
@@ -246,9 +246,6 @@ namespace MKei
 
             [PreserveSig]
             int GetPersistedDefaultAudioEndpoint(uint processId, EDataFlow flow, ERole role, out IntPtr deviceId);
-
-            [PreserveSig]
-            int ClearAllPersistedApplicationDefaultEndpoints();
         }
     }
 }

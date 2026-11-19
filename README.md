@@ -1,22 +1,52 @@
 # MKei
 
-MKei is a Windows audio app for capturing and playing audio with mono processing, and routing audio from individual applications. The current app version is **MKei 3.1.1**.
+MKei is a Windows audio app that processes each application's audio separately: channel layout (mono, stereo, 5.1, 7.1), volume, bass/mid/treble and pitch, per app, without changing your default output device. The current app version is **MKei 4.0.0**.
+
+> **CREDITS AND THIRD-PARTY TERMS — PLEASE READ**
+> MKei 4.0.0 includes human-drawn artwork, Kasane Teto official art with non-commercial use terms, NAudio, RNNoise/RNNoise.NET, and the VB-Audio VB-CABLE donationware driver. Creators, licenses, notices, and restrictions are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). The setup displays the notices before installation and installs a copy beside MKei. MKei is free, non-commercial software and is not affiliated with VB-Audio.
 
 ## Requirements
 
 - Windows 11, 64-bit. Per-app audio routing requires Windows build 21390 or later.
 - [VB-AUDIO Virtual Cable](https://vb-audio.com/Cable/index.htm) for per-app routing.
+- Optional, to route microphones to a virtual mic: VB-Audio's **Hi-Fi Cable** (same page, `HiFiCableAsioBridgeSetup`, free for end users). Install it separately as administrator and restart; it is not bundled with MKei. MKei then parks processed apps on Hi-Fi Cable and uses VB-CABLE's **CABLE Output** as the virtual mic. If you have VB-CABLE A+B (donationware), MKei uses **CABLE-A Output** instead. Testing and mic settings work without either.
 - The published MKei executable is self-contained; a separate .NET runtime installation is not required.
 
 ## Install
 
-1. Download VB-CABLE from the [official VB-Audio page](https://vb-audio.com/Cable/index.htm).
-2. Extract the downloaded archive, run its setup program as Administrator, install the driver, and restart Windows.
-3. Download the latest `MKei <10-digit-number>.exe` from the [GitHub Releases page](https://github.com/heyimnotkei/mkei/releases) and run it. If no binary is published there yet, build it from source using the steps below.
-4. In MKei, choose **CABLE Output** as the input and your speakers or headphones as the output, then click **Start**.
-5. Open **Current Apps**, select an app with an active audio session, and choose **Toggle Routing**. App audio is sent to **CABLE Input** and captured by MKei through **CABLE Output** for playback on your selected output.
+1. Download and run `MKei <version> Setup.exe` from the [GitHub Releases page](https://github.com/heyimnotkei/mkei/releases). Read the credits and third-party terms shown before installation.
+2. Setup offers to install VB-Audio's VB-CABLE driver. The bundled driver is donationware; its origin and support link are listed in the notices. Restart Windows after driver installation.
+3. The standalone `MKei <version>.exe` is also available if VB-CABLE is already installed. If no binaries are published yet, build from source using the steps below.
+4. Common audio apps with active audio appear under **Now playing**; every other source appears under **All sources**. Click one to open its editor.
+5. Choose a **channel layout** to process that app, then adjust **volume**, **bass**, **mid**, **treble** and **pitch**. Changes apply live. Pick **Original** to stop processing it.
 
-VB-CABLE appears as two Windows audio devices: **CABLE Input** is a playback device, and **CABLE Output** is a recording device. It forwards audio sent to its input to its output.
+While an app is processed, its own output goes silently to **CABLE Input**. MKei captures that app's audio, processes it, and plays it on your default output device. Each app is processed separately, so different apps can use different layouts at the same time.
+
+## Microphones
+
+The **Microphones** tab shows up to two microphones. On each card:
+
+- **Route to virtual mic** sends the processed microphone to the virtual mic, **CABLE Output** (or **CABLE-A Output** with VB-CABLE A+B). The note under the cards names the right one. Choose it as your microphone in Discord, OBS or games. If two mics are routed, they are mixed together.
+- **Volume** sets the microphone's level.
+- **Test (hear yourself)** plays the processed microphone on your default output. Use headphones to avoid feedback.
+- **Settings** opens the tools: noise suppression ([RNNoise](https://github.com/xiph/rnnoise)), noise gate, bass/mid/treble, *level out my voice* (compressor), voice pitch and echo, with a live level meter. Every tool is off at zero.
+
+Microphone settings and routing are saved per microphone, and routed mics come back automatically when MKei starts.
+
+## Settings
+
+- **All off / Turn on** (left column, or **Processing off** in the tray menu) stops all processing at once, and turning it back on restores what was running.
+- MKei remembers each app's layout, EQ, pitch and volume, and re-applies them automatically when the app plays again, even while MKei is in the tray.
+- **Settings → Start with Windows** (off by default) starts MKei in the tray when you sign in.
+- Settings are stored in the registry under `HKCU\Software\MKei`, so they carry over when you update to a new build.
+
+## Themes
+
+MKei's default look, **Futaba**, is an early-2000s anime-imageboard skin, with Hyou-chan as the Apps-page mascot and Kasane Teto (official illustration by 線, used under her non-commercial character guidelines) on the Microphones page. You can replace either one with your own image under **Settings → Mascot → Apps page / Microphones page**. Uploads are kept in `%APPDATA%\MKei\Mascot`, so they survive restarts and updates. **Nocturne** (the previous dark look) and **Sakura** (a pastel pink forum skin) are also built in. Switch between them with **Settings → Theme**. MKei restarts to apply the change.
+
+Themes are `.css` files written as CSS custom properties: colours, font, corner radius and mascot images. MKei reads only the `--variables`; anything a theme leaves out keeps the Futaba value. [`Assets/Themes/futaba.css`](Assets/Themes/futaba.css) lists every variable with a comment; copy it, or [`sakura.css`](Assets/Themes/sakura.css), to start your own. Install one with **Settings → Theme → Import theme file…**. MKei copies it, and any images it references with `url("…")`, into `%APPDATA%\MKei\Themes`.
+
+All artwork and third-party software are credited in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). Please credit any art you add to a theme too. Include this notice file with every redistributed build.
 
 ## Build from source
 
@@ -30,8 +60,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 The script can also be started by its full path from another directory.
 
-The script publishes a self-contained Windows x64 executable to `publish/` and archives every successful build in `releases/` as `MKei <10-digit-number>.exe`. Pass `-BuildId` to replace a specific archive, for example `powershell -ExecutionPolicy Bypass -File .\build.ps1 -BuildId 1983527565`. The `releases/` folder is ignored by Git.
+The script publishes a self-contained Windows x64 executable to `publish/` and archives every successful build in `releases/` as `MKei <version>.exe`. Run `powershell -ExecutionPolicy Bypass -File .\installer\build-setup.ps1` to create `MKei <version> Setup.exe`; it embeds the as-is VB-CABLE driver package and displays the third-party notices before installation. Build the app first and keep the verified Pack 46 archive at `installer\drivers\VBCABLE_Driver_Pack46.zip`. Optional Hi-Fi Cable is not bundled. The `releases/` folder is ignored by Git.
 
 ## Source
 
-Repository: [heyimnotkei/mkei](https://github.com/heyimnotkei/mkei).
+Repository: [heyimnotkei/mkei](https://github.com/heyimnotkei/mkei). [Release notes](RELEASE-NOTES-4.0.0.md). Third-party art, software licenses, and VB-CABLE donationware terms are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt); include that file when you distribute MKei.

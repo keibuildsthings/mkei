@@ -1,19 +1,14 @@
-param([int]$BuildId = 0)
-
 $ErrorActionPreference = 'Stop'
 
 $projName = 'MKei'
 $projectPath = Join-Path $PSScriptRoot "$projName.csproj"
+$project = [xml](Get-Content -Raw $projectPath)
+$releaseVersion = $project.Project.PropertyGroup.Version
 $publishDir = Join-Path $PSScriptRoot 'publish'
 $releaseDir = Join-Path $PSScriptRoot 'releases'
 
 if (-not (Test-Path $projectPath)) {
     throw "Project file not found: $projectPath"
-}
-
-& dotnet restore $projectPath
-if ($LASTEXITCODE -ne 0) {
-    throw "dotnet restore failed with exit code $LASTEXITCODE."
 }
 
 & dotnet publish $projectPath -c Release -r win-x64 `
@@ -32,20 +27,8 @@ if (-not (Test-Path $publishedExe)) {
 }
 
 New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
-$overwriteExisting = $BuildId -ne 0
-if (-not $overwriteExisting) {
-    do {
-        $BuildId = Get-Random -Minimum 1000000000 -Maximum 2147483647
-        $releaseExe = Join-Path $releaseDir "$projName $BuildId.exe"
-    } while (Test-Path $releaseExe)
-} else {
-    if ($BuildId -lt 1000000000 -or $BuildId -ge 2147483647) {
-        throw 'BuildId must be between 1000000000 and 2147483646.'
-    }
-    $releaseExe = Join-Path $releaseDir "$projName $BuildId.exe"
-}
-
-[System.IO.File]::Copy($publishedExe, $releaseExe, $overwriteExisting)
+$releaseExe = Join-Path $releaseDir "$projName $releaseVersion.exe"
+Copy-Item $publishedExe $releaseExe
 
 Write-Host "Build complete. Executable: $publishedExe"
 Write-Host "Build archive: $releaseExe"
