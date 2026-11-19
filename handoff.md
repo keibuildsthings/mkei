@@ -3,11 +3,11 @@
 ## Project layout change (2026-11-19)
 
 - The original `MKei` folder (v3.1.1, commit `ec36e2a`, 673 files, 1.88 GB) is archived as **`legacy versions/MKei 3.1.1 (original, ec36e2a).zip`** (675 MB, made with 7-Zip). It passed 7-Zip's integrity test and matched the original exactly (673 files, 1,882,960,596 bytes, `.git` history included). The uncompressed original was then sent to the **Recycle Bin**, not permanently deleted.
-- This folder is now the main project: **`MKei - Copy` was renamed to `MKei`**, once the user closed VS Code and an Explorer window that had it open. Git still works (HEAD `ec36e2a`; the overhaul is 21 uncommitted changes). MKei was relaunched from `MKei\publish\MKei.exe`, which repointed the Start with Windows entry to that path. Older notes below that say `MKei - Copy` refer to this same folder.
+- This folder is now the main project: **`MKei - Copy` was renamed to `MKei`**, once the user closed VS Code and an Explorer window that had it open. At rename, Git was at `ec36e2a`; the overhaul was later committed and pushed as `69b3e4e` / tag `v4.0.0`. Older notes below that say `MKei - Copy` refer to this same folder.
 
 ## Overhaul (this folder, formerly `MKei - Copy`), 2026-11-18 onwards
 
-Overhaul of `MKei` starting from `ec36e2a`. **Nothing here is committed.** The pre-overhaul original now exists only as the zip above. This major overhaul is version **4.0.0**. The release executable is `releases/MKei 4.0.0.exe`; it was built to a temporary staging folder because the running app locks `publish/MKei.exe`. It has not been published to GitHub.
+Overhaul of `MKei` starting from `ec36e2a`. The pre-overhaul original now exists only as the zip above. This major overhaul is version **4.0.0**. The release assets are published at [GitHub Release v4.0.0](https://github.com/heyimnotkei/mkei/releases/tag/v4.0.0): standalone app, full setup with VB-CABLE Driver Pack 46, and `THIRD-PARTY-NOTICES.txt`. Setup is built by `installer/build-setup.ps1` using Windows IExpress; the driver archive is pinned by SHA-256 and redistributed unchanged under VB-Audio's published terms. Optional Hi-Fi Cable is not bundled. The release build passed `--selfcheck`; the setup payload was extracted and hash-checked.
 
 ### Pass 4e: Sakura shipped as a built-in theme
 

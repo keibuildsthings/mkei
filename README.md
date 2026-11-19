@@ -14,9 +14,9 @@ MKei is a Windows audio app that processes each application's audio separately: 
 
 ## Install
 
-1. Download and run `MKei <version> Setup.exe` from the [GitHub Releases page](https://github.com/heyimnotkei/mkei/releases). Read the credits and third-party terms shown before installation.
+1. Download and run [MKei 4.0.0 Setup.exe](https://github.com/heyimnotkei/mkei/releases/download/v4.0.0/MKei.4.0.0.Setup.exe). Read the credits and third-party terms shown before installation.
 2. Setup offers to install VB-Audio's VB-CABLE driver. The bundled driver is donationware; its origin and support link are listed in the notices. Restart Windows after driver installation.
-3. The standalone `MKei <version>.exe` is also available if VB-CABLE is already installed. If no binaries are published yet, build from source using the steps below.
+3. If VB-CABLE is already installed, you can use the [standalone MKei 4.0.0.exe](https://github.com/heyimnotkei/mkei/releases/download/v4.0.0/MKei.4.0.0.exe). The complete [third-party notices](https://github.com/heyimnotkei/mkei/releases/download/v4.0.0/THIRD-PARTY-NOTICES.txt) are a separate release download too. If no binaries are published yet, build from source using the steps below.
 4. Common audio apps with active audio appear under **Now playing**; every other source appears under **All sources**. Click one to open its editor.
 5. Choose a **channel layout** to process that app, then adjust **volume**, **bass**, **mid**, **treble** and **pitch**. Changes apply live. Pick **Original** to stop processing it.
 
