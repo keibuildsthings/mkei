@@ -32,9 +32,9 @@ namespace MKei
 
             try
             {
-                int cap = ColorToRef(caption);
-                int txt = ColorToRef(text);
-                int brd = ColorToRef(border);
+                int cap = ColorTranslator.ToWin32(caption); // DWM wants 0x00BBGGRR
+                int txt = ColorTranslator.ToWin32(text);
+                int brd = ColorTranslator.ToWin32(border);
                 int corner = DWMWCP_ROUND;
 
                 DwmSetWindowAttribute(form.Handle, DWMWA_CAPTION_COLOR, ref cap, sizeof(int));
@@ -47,8 +47,5 @@ namespace MKei
                 // Cosmetic only - never let this affect functionality.
             }
         }
-
-        // DWM wants 0x00BBGGRR, not managed Color's ARGB order.
-        private static int ColorToRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
     }
 }

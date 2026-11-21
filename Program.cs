@@ -1,11 +1,60 @@
 using System;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows.Forms;
 
 namespace MKei
 {
+    /// <summary>
+    /// MKei's per-user settings under HKCU\Software\MKei. Failures are swallowed: losing a saved setting
+    /// isn't worth an error dialog, and a setting that can't be read just keeps its default.
+    /// </summary>
+    internal static class Reg
+    {
+        public const string Root = @"Software\MKei";
+
+        public static void Set(string subkey, params (string Name, object Value)[] values)
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(subkey);
+                foreach (var (name, value) in values)
+                {
+                    if (value == null) continue; // nothing to store (e.g. a plugin without controller state)
+                    key.SetValue(name, value, value switch
+                    {
+                        int => Microsoft.Win32.RegistryValueKind.DWord,
+                        byte[] => Microsoft.Win32.RegistryValueKind.Binary,
+                        _ => Microsoft.Win32.RegistryValueKind.String,
+                    });
+                }
+            }
+            catch { }
+        }
+
+        public static void DeleteTree(string subkey)
+        {
+            try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(subkey, throwOnMissingSubKey: false); }
+            catch { }
+        }
+
+        public static object? Get(string subkey, string name)
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(subkey);
+                return key?.GetValue(name);
+            }
+            catch { return null; }
+        }
+
+        public static int Int(string subkey, string name, int fallback)
+        {
+            try { return Convert.ToInt32(Get(subkey, name) ?? fallback); }
+            catch { return fallback; }
+        }
+    }
+
     internal static class Program
     {
         [STAThread]
@@ -16,6 +65,7 @@ namespace MKei
                 SourcePipeline.SelfCheck(); // Trace.Assert fails loudly if the mapping or EQ bypass breaks
                 MicEffects.SelfCheck();     // mic chain passthrough, volume, RNNoise loads + framing, echo
                 Theme.SelfCheck();          // built-in themes parse, embedded art loads, partial themes cascade
+                Vst3Plugin.SelfCheck();     // VST3 struct layouts and interface IDs match the SDK
                 System.Diagnostics.Trace.Assert(MainForm.IsNewerRelease("v4.0.2", new Version(4, 0, 1, 0)) &&
                     !MainForm.IsNewerRelease("v4.0.1", new Version(4, 0, 1, 0)) &&
                     !MainForm.IsNewerRelease("v3.9.9", new Version(4, 0, 1, 0)) &&
@@ -54,16 +104,7 @@ namespace MKei
 
         private static void ActivateRunningInstance()
         {
-            IntPtr mainWindow = IntPtr.Zero;
-            EnumWindows((window, _) =>
-            {
-                var title = new StringBuilder(256);
-                GetWindowText(window, title, title.Capacity);
-                if (title.ToString() != "MKei") return true;
-                mainWindow = window;
-                return false;
-            }, IntPtr.Zero);
-
+            IntPtr mainWindow = FindWindow(null, "MKei");
             if (mainWindow == IntPtr.Zero)
                 return;
 
@@ -71,13 +112,8 @@ namespace MKei
             SetForegroundWindow(mainWindow);
         }
 
-        private delegate bool EnumWindowsProc(IntPtr window, IntPtr lParam);
-
-        [DllImport("user32.dll")]
-        private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
-
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern int GetWindowText(IntPtr window, StringBuilder text, int maxCount);
+        private static extern IntPtr FindWindow(string? className, string windowName);
 
         [DllImport("user32.dll")]
         private static extern bool ShowWindow(IntPtr window, int command);

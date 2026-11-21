@@ -6,7 +6,6 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
-using Microsoft.Win32;
 
 namespace MKei
 {
@@ -27,7 +26,6 @@ namespace MKei
 
         public static readonly string[] BuiltIn = { "Futaba", "Nocturne", "Sakura" };
         public static string ThemesFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MKei", "Themes");
-        private const string SettingsKey = @"Software\MKei";
         private const int MascotMaxHeight = 360; // art is scaled once on load; the full-length PNG would be ~9 MB in memory otherwise
 
         static Theme() => Apply(BuiltInCss("Futaba"), baseDir: null);
@@ -35,24 +33,8 @@ namespace MKei
         /// <summary>"builtin:Futaba", "builtin:Nocturne", or the full path of an imported .css.</summary>
         public static string Saved
         {
-            get
-            {
-                try
-                {
-                    using var key = Registry.CurrentUser.OpenSubKey(SettingsKey);
-                    return key?.GetValue("Theme") as string ?? "builtin:Futaba";
-                }
-                catch { return "builtin:Futaba"; }
-            }
-            set
-            {
-                try
-                {
-                    using var key = Registry.CurrentUser.CreateSubKey(SettingsKey);
-                    key.SetValue("Theme", value);
-                }
-                catch { }
-            }
+            get => Reg.Get(Reg.Root, "Theme") as string ?? "builtin:Futaba";
+            set => Reg.Set(Reg.Root, ("Theme", value));
         }
 
         /// <summary>Loads the saved theme. Returns an error message if it couldn't be read (Futaba is used instead).</summary>
@@ -213,14 +195,22 @@ namespace MKei
             int width = image.Width * MascotMaxHeight / image.Height;
             var small = new Bitmap(width, MascotMaxHeight);
             using var g = Graphics.FromImage(small);
+            DrawResampled(g, image, new Rectangle(0, 0, width, MascotMaxHeight));
+            return small;
+        }
+
+        /// <summary>
+        /// Draws the whole image into dest at high quality. Mirrors the edges while sampling: without that the
+        /// outermost pixels come out half-transparent, which made opaque pictures look like cut-outs.
+        /// </summary>
+        public static void DrawResampled(Graphics g, Image image, Rectangle dest)
+        {
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            // Mirror the edges while sampling; without this the outermost pixels come out half-transparent,
-            // which made opaque pictures look like cut-outs (and lose their avatar frame).
+            g.CompositingQuality = CompositingQuality.HighQuality;
             using var attributes = new System.Drawing.Imaging.ImageAttributes();
             attributes.SetWrapMode(WrapMode.TileFlipXY);
-            g.DrawImage(image, new Rectangle(0, 0, width, MascotMaxHeight), 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, attributes);
-            return small;
+            g.DrawImage(image, dest, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, attributes);
         }
 
         public static Color Mix(Color a, Color b, double t)

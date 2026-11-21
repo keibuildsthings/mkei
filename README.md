@@ -1,6 +1,6 @@
 # MKei
 
-MKei is a Windows audio app that processes each application's audio separately: channel layout (mono, stereo, 5.1, 7.1), volume, bass/mid/treble and pitch, per app, without changing your default output device. The current app version is **MKei 4.0.1**.
+MKei is a Windows audio app that processes each application's audio separately: channel layout (mono, stereo, 5.1, 7.1), volume, bass/mid/treble and pitch, per app, without changing your default output device. The current app version is **MKei 4.2.0** (the latest published release is 4.0.1).
 
 > **CREDITS AND THIRD-PARTY TERMS — PLEASE READ**
 > MKei includes human-drawn artwork, Kasane Teto official art with non-commercial use terms, NAudio, RNNoise/RNNoise.NET, and the VB-Audio VB-CABLE donationware driver. Creators, licenses, notices, and restrictions are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). The setup displays the notices before installation and installs a copy beside MKei. MKei is free, non-commercial software and is not affiliated with VB-Audio.
@@ -26,10 +26,12 @@ While an app is processed, its own output goes silently to **CABLE Input**. MKei
 
 The **Microphones** tab shows up to two microphones. On each card:
 
-- **Route to virtual mic** sends the processed microphone to the virtual mic, **CABLE Output** (or **CABLE-A Output** with VB-CABLE A+B). The note under the cards names the right one. Choose it as your microphone in Discord, OBS or games. If two mics are routed, they are mixed together.
+- **Route to virtual mic** sends the processed microphone to the virtual mic, **CABLE Output** (or **CABLE-A Output** with VB-CABLE A+B). The note under the cards names the right one. Choose it as your microphone in Discord, OBS or games. One microphone can be routed at a time.
 - **Volume** sets the microphone's level.
 - **Test (hear yourself)** plays the processed microphone on your default output. Use headphones to avoid feedback.
-- **Settings** opens the tools: noise suppression ([RNNoise](https://github.com/xiph/rnnoise)), noise gate, bass/mid/treble, *level out my voice* (compressor), voice pitch and echo, with a live level meter. Every tool is off at zero.
+- **Settings** opens the tools: gain, noise suppression ([RNNoise](https://github.com/xiph/rnnoise)), noise gate, bass/mid/treble, *level out my voice* (compressor), voice pitch, echo and volume, with a live level meter. Every tool is off at zero.
+- **Voice plugins (VST3)**: in Settings, *Add plugin…* loads 64-bit VST3 effects into the microphone's chain, after the built-in tools. *Open* shows the plugin's own window. Plugins and their settings are remembered per microphone.
+- **Voice filters**: *Save filter…* writes the microphone's tool values and plugins (with their settings) to a `.mkvoice` file; *Import filter…* applies one, for example on another computer. The plugins themselves are not inside the file and must be installed there too.
 
 Microphone settings and routing are saved per microphone, and routed mics come back automatically when MKei starts.
 
@@ -65,4 +67,4 @@ The script publishes a self-contained Windows x64 executable to `publish/` and a
 
 ## Source
 
-Repository: [heyimnotkei/mkei](https://github.com/heyimnotkei/mkei). See [CHANGELOG.md](CHANGELOG.md) and the [v4.0.1 release notes](RELEASE-NOTES-4.0.1.md). Third-party art, software licenses, and VB-CABLE donationware terms are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt); include that file when you distribute MKei.
+Repository: [heyimnotkei/mkei](https://github.com/heyimnotkei/mkei). See [CHANGELOG.md](CHANGELOG.md). Third-party art, software licenses, and VB-CABLE donationware terms are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt); include that file when you distribute MKei.

@@ -1,5 +1,45 @@
 # Changelog
 
+> **CREDITS AND THIRD-PARTY TERMS — PLEASE READ**
+> MKei ships human-drawn artwork, official Kasane Teto art used under its non-commercial terms, NAudio, RNNoise/RNNoise.NET, and the separate VB-Audio VB-CABLE donationware driver. The complete artist credits, licenses, and restrictions are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), attached to every release as a separate download and displayed by setup before installation. MKei is free, non-commercial software and is not affiliated with VB-Audio.
+>
+> - Kasane Teto is official art by 線 (Sen), character © TWINDRILL. Commercial use of this art or selling MKei is not covered by the stated permission.
+> - VB-CABLE is a separate VB-Audio donationware driver, included as-is under VB-Audio's published bundling terms. Origin: [vb-cable.com](https://www.vb-cable.com/). Donations or license purchases are welcome if you find it useful.
+> - Hyou-chan is credited under CC BY 3.0. RNNoise is BSD-3-Clause; RNNoise.NET and NAudio are MIT.
+> - Optional Hi-Fi Cable is not bundled; obtain it from the [official VB-Audio page](https://vb-audio.com/Cable/).
+
+## 4.2.0 — 2026-11-20 (built, not released)
+
+### Microphone
+
+- **Voice plugins (VST3)**: load 64-bit VST3 effects into a microphone's chain from its Settings window (*Add plugin…*, *Open*, *Remove*). They run after the built-in tools, keep their settings per microphone, and show their own window.
+- **Voice filters**: save a microphone's tool values and plugins (with their settings) to a `.mkvoice` file and import it again, for example on another computer. Plugins are looked up in the standard VST3 folder; a plugin from any other location is loaded only after you confirm it.
+- **Gain**: a new input gain (−12 to +24 dB) applied before every other tool. Volume is now the final output level.
+
+## 4.1.0 — 2026-11-20 (built, not released)
+
+### Setup Wizard and updates
+
+- New MKei Setup Wizard for installing and updating: Welcome, License Agreement, Select Components, Ready to Install, progress, and Completing pages, with formal wording throughout. The same wizard performs updates (and reinstalls), keeps your settings, and closes a running MKei for you.
+- The wizard detects whether the VB-Audio Virtual Cable driver is already installed and only offers it when needed.
+- "Launch MKei" at the end of the wizard starts MKei with normal user rights. If the driver was installed, the wizard offers a restart instead.
+- Settings → Check for updates… compares your version with the latest GitHub release and can download and run the Setup Wizard.
+- The uninstaller uses formal wording and confirms when MKei has been removed. No console windows appear during setup or uninstall.
+
+### Microphone routing
+
+- Fixed rising delay and periodic dropouts on the virtual mic: MKei now corrects for the mic and the virtual cable running at slightly different speeds, and keeps a small safety buffer.
+- A routed mic whose stream dies (device reset, cable restarted) is now detected and reconnected automatically, and a failed connection retries every 15 seconds instead of giving up until the mic is replugged.
+- Saved routed mics connect about 1 second after MKei starts (was 5 seconds).
+- Switching a mic's routing no longer fails because the old connection still held the cable.
+- Only one microphone can be routed at a time (the virtual mic is held exclusively so screen shares don't pick it up); routing a second mic switches over.
+- Errors are shown in plain words on the mic card, including when another program has the cable in exclusive mode.
+- The routed mic is sent in exclusive mode, so Discord / OBS screen shares no longer carry your mic a second time.
+
+### Also
+
+- Internal cleanup (about 150 fewer lines, same behaviour).
+
 ## 4.0.1 — 2026-11-19
 
 ### Installer
@@ -14,4 +54,12 @@
 ### Release
 
 - Version bump for the machine-wide installer and app-discovery fix. Audio processing and bundled VB-CABLE driver remain the same.
-- See [release notes](RELEASE-NOTES-4.0.1.md) and [third-party notices](THIRD-PARTY-NOTICES.txt).
+- Release files: `MKei.4.0.1.Setup.exe` (app + VB-CABLE Driver Pack 46), `MKei.4.0.1.exe` (standalone), `THIRD-PARTY-NOTICES.txt`.
+
+## 4.0.0 — 2026-11-19
+
+Major overhaul: per-app audio layouts and effects, microphone processing, persistent routing, theme support, and custom per-page mascots.
+
+- `MKei.4.0.0.Setup.exe` installs MKei and the required VB-CABLE driver in one package, showing the full third-party notices first. Reboot Windows after installing the driver.
+- `MKei.4.0.0.exe` is the standalone app, for PCs that already have VB-CABLE.
+- `THIRD-PARTY-NOTICES.txt` has the full credits, license texts, and required notices.

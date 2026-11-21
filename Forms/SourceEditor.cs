@@ -23,21 +23,9 @@ namespace MKei
         {
             _pipeline = pipeline;
             _setLayout = setLayout;
+            ToolDialog.Style(this, appName, 470);
 
-            Text = appName;
-            ClientSize = new Size(440, 470);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = MinimizeBox = false;
-            ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterParent;
-            BackColor = Theme.Window;
-            ForeColor = Theme.Ink;
-            Font = Theme.Body;
-            HandleCreated += (_, _) => WindowChrome.Apply(this, Theme.Window, Theme.Ink, Theme.CardBorder);
-
-            Controls.Add(new Label { Text = appName, Font = Theme.Title, AutoSize = true, Location = new Point(22, 16) });
-
-            Controls.Add(RowLabel("Channel layout", 64));
+            Controls.Add(ToolDialog.Caption("Channel layout", 64));
             _mode.DropDownStyle = ComboBoxStyle.DropDownList;
             _mode.FlatStyle = FlatStyle.Flat;
             _mode.BackColor = Theme.Card;
@@ -58,10 +46,10 @@ namespace MKei
 
             int y = 150;
             _volume = AddRow("Volume", 0, 150, 100, v => $"{v}%", ref y);
-            _bass = AddRow("Bass", -12, 12, 0, Db, ref y);
-            _mid = AddRow("Mid", -12, 12, 0, Db, ref y);
-            _treble = AddRow("Treble", -12, 12, 0, Db, ref y);
-            _pitch = AddRow("Pitch", -12, 12, 0, v => v == 0 ? "0 st" : $"{v:+0;-0} st", ref y);
+            _bass = AddRow("Bass", -12, 12, 0, ToolDialog.Db, ref y);
+            _mid = AddRow("Mid", -12, 12, 0, ToolDialog.Db, ref y);
+            _treble = AddRow("Treble", -12, 12, 0, ToolDialog.Db, ref y);
+            _pitch = AddRow("Pitch", -12, 12, 0, ToolDialog.Semitones, ref y);
 
             _volume.Scroll += (_, _) => _pipeline?.SetVolume(_volume.Value);
             EventHandler eq = (_, _) => _pipeline?.SetEq(_bass.Value, _mid.Value, _treble.Value);
@@ -70,31 +58,14 @@ namespace MKei
             _treble.Scroll += eq;
             _pitch.Scroll += (_, _) => _pipeline?.SetPitch(_pitch.Value);
 
-            var reset = new RoundedButton { Text = "Reset", Variant = ButtonVariant.Ghost, BackColor = Theme.Window, Size = new Size(96, 34), Location = new Point(212, 418) };
-            reset.Click += (_, _) => Reset();
-            var done = new RoundedButton { Text = "Done", BackColor = Theme.Window, Size = new Size(96, 34), Location = new Point(320, 418), DialogResult = DialogResult.OK };
-            Controls.Add(reset);
-            Controls.Add(done);
-            AcceptButton = done;
-
+            ToolDialog.ResetAndDone(this, 418).Click += (_, _) => Reset();
             LoadValues();
         }
 
-        private static string Db(int v) => v == 0 ? "0 dB" : $"{v:+0;-0} dB";
-
-        private static Label RowLabel(string text, int y) =>
-            new() { Text = text, Font = Theme.Heading, ForeColor = Theme.InkMuted, AutoSize = true, Location = new Point(22, y) };
-
         private FlatSlider AddRow(string label, int min, int max, int defaultValue, Func<int, string> format, ref int y)
         {
-            Controls.Add(RowLabel(label, y));
-            var value = new Label { ForeColor = Theme.Ink, AutoSize = false, Size = new Size(80, 20), Location = new Point(336, y), TextAlign = ContentAlignment.TopRight };
-            var slider = new FlatSlider { Minimum = min, Maximum = max, Location = new Point(20, y + 22), Size = new Size(400, 28), BackColor = Theme.Window };
-            slider.Scroll += (_, _) => value.Text = format(slider.Value);
-            Controls.Add(value);
-            Controls.Add(slider);
+            var (slider, value) = ToolDialog.Row(this, label, min, max, format, ref y);
             _rows.Add((slider, value, format, defaultValue));
-            y += 52;
             return slider;
         }
 

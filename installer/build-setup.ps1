@@ -53,12 +53,12 @@ AdminQuietInstCmd=%AdminQuietInstCmd%
 UserQuietInstCmd=%UserQuietInstCmd%
 SourceFiles=SourceFiles
 [Strings]
-InstallPrompt=Install MKei $($version)?
-DisplayLicense=$shortStage\THIRD-PARTY-NOTICES.txt
+InstallPrompt=
+DisplayLicense=
 FinishMessage=
 TargetName=$shortStage\MKeiSetup.exe
 FriendlyName=MKei-$version-Setup
-AppLaunched=powershell.exe -NoProfile -ExecutionPolicy Bypass -File Setup.ps1
+AppLaunched=powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File Setup.ps1
 PostInstallCmd=<None>
 AdminQuietInstCmd=
 UserQuietInstCmd=

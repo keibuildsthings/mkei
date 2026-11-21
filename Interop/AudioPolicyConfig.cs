@@ -40,27 +40,12 @@ namespace MKei
 
         public static bool IsSupported => Environment.OSVersion.Version.Build >= Windows11Build;
 
-        private const string DEVINTERFACE_AUDIO_RENDER = "#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
-        private const string DEVINTERFACE_AUDIO_CAPTURE = "#{2eef81be-33fa-4800-9670-1cd474972c3f}";
-        private const string MMDEVAPI_TOKEN = @"\\?\SWD#MMDEVAPI#";
-
         /// <summary>
-        /// The WinRT API doesn't accept the plain MMDevice.ID string (e.g.
-        /// "{0.0.0.00000000}.{guid}") - it needs the full device interface
-        /// path, the same format Windows' own device stack uses internally.
-        /// Passing the raw ID is exactly what produces E_INVALIDARG (0x80070057).
+        /// The WinRT API doesn't accept the plain MMDevice.ID string (e.g. "{0.0.0.00000000}.{guid}") - it needs
+        /// the full render device interface path. Passing the raw ID is exactly what produces E_INVALIDARG.
         /// </summary>
-        private static string WrapDeviceId(string rawDeviceId, EDataFlow flow) =>
-            $"{MMDEVAPI_TOKEN}{rawDeviceId}{(flow == EDataFlow.eRender ? DEVINTERFACE_AUDIO_RENDER : DEVINTERFACE_AUDIO_CAPTURE)}";
-
-        private static string UnwrapDeviceId(string wrappedDeviceId)
-        {
-            string id = wrappedDeviceId;
-            if (id.StartsWith(MMDEVAPI_TOKEN)) id = id.Substring(MMDEVAPI_TOKEN.Length);
-            if (id.EndsWith(DEVINTERFACE_AUDIO_RENDER)) id = id.Remove(id.Length - DEVINTERFACE_AUDIO_RENDER.Length);
-            else if (id.EndsWith(DEVINTERFACE_AUDIO_CAPTURE)) id = id.Remove(id.Length - DEVINTERFACE_AUDIO_CAPTURE.Length);
-            return id;
-        }
+        private static string WrapDeviceId(string rawDeviceId) =>
+            $@"\\?\SWD#MMDEVAPI#{rawDeviceId}#{{e6327cad-dcec-4949-ae8a-991e976a79d2}}";
 
         /// <summary>
         /// Clears this process's persisted device override so it goes back to
@@ -100,7 +85,7 @@ namespace MKei
         {
             RequireSupported();
 
-            string wrappedDeviceId = WrapDeviceId(deviceId, EDataFlow.eRender);
+            string wrappedDeviceId = WrapDeviceId(deviceId);
 
             var factory = GetFactory();
             try
@@ -119,35 +104,6 @@ namespace MKei
                 finally
                 {
                     if (deviceIdHString != IntPtr.Zero) WindowsDeleteString(deviceIdHString);
-                }
-            }
-            finally
-            {
-                Marshal.ReleaseComObject(factory);
-            }
-        }
-
-        /// <summary>Reads back the process's currently persisted (multimedia) device, or null if none is set / not supported.</summary>
-        public static string? GetAppDevice(uint processId)
-        {
-            if (!IsSupported) return null;
-
-            var factory = GetFactory();
-            try
-            {
-                int hr = factory.GetPersistedDefaultAudioEndpoint(processId, EDataFlow.eRender, ERole.eMultimedia, out IntPtr deviceIdHString);
-                if (hr != 0 || deviceIdHString == IntPtr.Zero)
-                    return null;
-
-                try
-                {
-                    IntPtr rawBuffer = WindowsGetStringRawBuffer(deviceIdHString, out uint length);
-                    string? wrapped = rawBuffer == IntPtr.Zero ? null : Marshal.PtrToStringUni(rawBuffer, (int)length);
-                    return wrapped == null ? null : UnwrapDeviceId(wrapped);
-                }
-                finally
-                {
-                    WindowsDeleteString(deviceIdHString);
                 }
             }
             finally
@@ -195,14 +151,11 @@ namespace MKei
         private static extern int WindowsDeleteString(IntPtr hstring);
 
         [DllImport("combase.dll", PreserveSig = true)]
-        private static extern IntPtr WindowsGetStringRawBuffer(IntPtr hstring, out uint length);
-
-        [DllImport("combase.dll", PreserveSig = true)]
         private static extern int RoGetActivationFactory(
             IntPtr activatableClassId, [MarshalAs(UnmanagedType.LPStruct)] Guid iid, out IntPtr factory);
 
-        public enum EDataFlow { eRender = 0, eCapture = 1, eAll = 2 }
-        public enum ERole { eConsole = 0, eMultimedia = 1, eCommunications = 2 }
+        public enum EDataFlow { eRender = 0 }
+        public enum ERole { eConsole = 0, eMultimedia = 1 }
 
         // Windows 11 (build 21390+) vtable for the
         // "Windows.Media.Internal.AudioPolicyConfig" WinRT factory. Windows 11
@@ -243,9 +196,7 @@ namespace MKei
 
             [PreserveSig]
             int SetPersistedDefaultAudioEndpoint(uint processId, EDataFlow flow, ERole role, IntPtr deviceId);
-
-            [PreserveSig]
-            int GetPersistedDefaultAudioEndpoint(uint processId, EDataFlow flow, ERole role, out IntPtr deviceId);
+            // (GetPersistedDefaultAudioEndpoint follows; unused, and as the last slot it needn't be declared)
         }
     }
 }

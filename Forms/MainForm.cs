@@ -42,7 +42,7 @@ namespace MKei
             "textinputhost", // Windows Text Input Application - touch keyboard, emoji panel, clipboard history sounds
         };
 
-        private const string SettingsKey = @"Software\MKei";
+        private const string SettingsKey = Reg.Root;
         private static string AppVersion => typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "unknown";
 
         private readonly MMDeviceEnumerator _enumerator = new();
@@ -53,7 +53,7 @@ namespace MKei
         /// there's something to do, otherwise it's off. The window's cards and lists never redraw on
         /// a timer - only when it opens, on Refresh, on a tab switch, or after a change.
         /// </summary>
-        private readonly System.Windows.Forms.Timer _tick = new();
+        private readonly System.Windows.Forms.Timer _tick = new() { Interval = 1000 };
         private readonly Dictionary<uint, (string Name, string Display)> _processInfo = new(); // exe metadata cache while the window is open
         private readonly HashSet<string> _appsWithSavedLayout = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<uint> _autoApplyFailed = new(); // don't retry a failing app every tick
@@ -84,7 +84,9 @@ namespace MKei
         private readonly Dictionary<string, MicPipeline> _mics = new();         // running: routed, testing, or open in the editor
         private readonly Dictionary<string, MicSettings> _micSettings = new();   // per device id, loaded on first use
         private readonly HashSet<string> _routedMicIds = new();                  // saved Routed=1, for the background check
-        private readonly HashSet<string> _micFailed = new();                     // don't retry a failing mic every tick
+        /// <summary>Mics whose routing failed: why, and when. Retried after MicRetryDelay instead of every tick (or never).</summary>
+        private readonly Dictionary<string, (string Error, DateTime At)> _micFailed = new();
+        private static readonly TimeSpan MicRetryDelay = TimeSpan.FromSeconds(15);
         private readonly Dictionary<string, Panel> _micMeters = new();
         private readonly System.Windows.Forms.Timer _micMeterTimer = new() { Interval = 50 };
         private string? _editingMicId;
@@ -106,7 +108,7 @@ namespace MKei
         private bool _actuallyClosing;
 
         private sealed record AudioSource(uint Pid, string ProcessName, string DisplayName, bool Playing);
-        private sealed record SavedSource(uint Pid, ChannelLayout Layout, int Volume, int Bass, int Mid, int Treble, int Pitch);
+        private sealed record SavedSource(uint Pid, string Name, ChannelLayout Layout); // its volume/EQ/pitch are in the registry
 
         private bool _startInTray;
 
@@ -183,8 +185,7 @@ namespace MKei
 
             _tick.Tick += (_, _) => Tick();
             LoadSettings();
-            LoadAppsWithSavedLayout();
-            LoadLeftoverRoutes();
+            LoadSavedApps();
             LoadRoutedMics();
             DeviceNames.WarmUp(); // reads every device name once in the background (~200 ms each)
             _micMeterTimer.Tick += (_, _) =>
@@ -273,13 +274,13 @@ namespace MKei
 
         private void UpdateTick()
         {
-            _tick.Interval = 5000;
             _tick.Enabled = _pipelines.Count > 0 || _appsWithSavedLayout.Count > 0 || _leftoverRoutes.Count > 0
                 || _routedMicIds.Count > 0 || _mics.Count > 0;
         }
 
         private void Tick()
         {
+            _tick.Interval = 5000; // the first tick comes after 1 s, so saved mics and layouts apply soon after startup
             // Background only - the window's cards and lists update when it opens, on Refresh, or after a change.
             PruneExitedApps();
             ApplySavedMics();
@@ -494,51 +495,34 @@ namespace MKei
         /// <summary>Per-app volume/EQ/pitch, keyed by process name so it survives restarts of MKei and of the app.</summary>
         private static string AppKey(string processName) => $@"{SettingsKey}\Apps\{processName}";
 
-        private static void SaveAppSettings(string processName, SourcePipeline p)
-        {
-            try
-            {
-                using var key = Registry.CurrentUser.CreateSubKey(AppKey(processName));
-                key.SetValue("Volume", p.VolumePercent, RegistryValueKind.DWord);
-                key.SetValue("Bass", p.BassDb, RegistryValueKind.DWord);
-                key.SetValue("Mid", p.MidDb, RegistryValueKind.DWord);
-                key.SetValue("Treble", p.TrebleDb, RegistryValueKind.DWord);
-                key.SetValue("Pitch", p.PitchSemitones, RegistryValueKind.DWord);
-            }
-            catch { } // losing a remembered EQ isn't worth an error dialog
-        }
+        private static void SaveAppSettings(string processName, SourcePipeline p) =>
+            Reg.Set(AppKey(processName), ("Volume", p.VolumePercent), ("Bass", p.BassDb), ("Mid", p.MidDb),
+                ("Treble", p.TrebleDb), ("Pitch", p.PitchSemitones));
 
-        private void LoadAppsWithSavedLayout()
+        /// <summary>One pass over the saved apps: which have a layout to re-apply, and which may have a leftover CABLE route.</summary>
+        private void LoadSavedApps()
         {
             try
             {
                 using var apps = Registry.CurrentUser.OpenSubKey($@"{SettingsKey}\Apps");
                 foreach (string name in apps?.GetSubKeyNames() ?? Array.Empty<string>())
-                    if (LoadSavedLayout(name) != ChannelLayout.Original)
-                        _appsWithSavedLayout.Add(name);
+                {
+                    if (LoadSavedLayout(name) != ChannelLayout.Original) _appsWithSavedLayout.Add(name);
+                    if (Reg.Int(AppKey(name), "LeftoverRoute", 0) != 0) _leftoverRoutes.Add(name);
+                }
             }
             catch { }
         }
 
         private static ChannelLayout LoadSavedLayout(string processName)
         {
-            try
-            {
-                using var key = Registry.CurrentUser.OpenSubKey(AppKey(processName));
-                int value = Convert.ToInt32(key?.GetValue("Layout", 0) ?? 0);
-                return Enum.IsDefined(typeof(ChannelLayout), value) ? (ChannelLayout)value : ChannelLayout.Original;
-            }
-            catch { return ChannelLayout.Original; }
+            int value = Reg.Int(AppKey(processName), "Layout", 0);
+            return Enum.IsDefined(typeof(ChannelLayout), value) ? (ChannelLayout)value : ChannelLayout.Original;
         }
 
         private void SaveAppLayout(string processName, ChannelLayout layout)
         {
-            try
-            {
-                using var key = Registry.CurrentUser.CreateSubKey(AppKey(processName));
-                key.SetValue("Layout", (int)layout, RegistryValueKind.DWord);
-            }
-            catch { }
+            Reg.Set(AppKey(processName), ("Layout", (int)layout));
             if (layout == ChannelLayout.Original) _appsWithSavedLayout.Remove(processName);
             else _appsWithSavedLayout.Add(processName);
             UpdateTick();
@@ -550,30 +534,10 @@ namespace MKei
             catch { return false; }
         }
 
-        private void LoadLeftoverRoutes()
-        {
-            try
-            {
-                using var apps = Registry.CurrentUser.OpenSubKey($@"{SettingsKey}\Apps");
-                foreach (string name in apps?.GetSubKeyNames() ?? Array.Empty<string>())
-                {
-                    using var key = apps!.OpenSubKey(name);
-                    if (Convert.ToInt32(key?.GetValue("LeftoverRoute", 0) ?? 0) != 0)
-                        _leftoverRoutes.Add(name);
-                }
-            }
-            catch { }
-        }
-
         private void SetLeftoverRoute(string processName, bool leftover)
         {
             if (leftover ? !_leftoverRoutes.Add(processName) : !_leftoverRoutes.Remove(processName)) return; // no change
-            try
-            {
-                using var key = Registry.CurrentUser.CreateSubKey(AppKey(processName));
-                key.SetValue("LeftoverRoute", leftover ? 1 : 0, RegistryValueKind.DWord);
-            }
-            catch { }
+            Reg.Set(AppKey(processName), ("LeftoverRoute", leftover ? 1 : 0));
             UpdateTick();
         }
 
@@ -612,17 +576,10 @@ namespace MKei
 
         private static void LoadAppSettings(string processName, SourcePipeline p)
         {
-            try
-            {
-                using var key = Registry.CurrentUser.OpenSubKey(AppKey(processName));
-                if (key == null) return;
-                int Get(string name, int fallback, int min, int max) =>
-                    Math.Clamp(Convert.ToInt32(key.GetValue(name, fallback)), min, max);
-                p.SetVolume(Get("Volume", 100, 0, 150));
-                p.SetEq(Get("Bass", 0, -12, 12), Get("Mid", 0, -12, 12), Get("Treble", 0, -12, 12));
-                p.SetPitch(Get("Pitch", 0, -12, 12));
-            }
-            catch { }
+            int Get(string name, int fallback, int min, int max) => Math.Clamp(Reg.Int(AppKey(processName), name, fallback), min, max);
+            p.SetVolume(Get("Volume", 100, 0, 150));
+            p.SetEq(Get("Bass", 0, -12, 12), Get("Mid", 0, -12, 12), Get("Treble", 0, -12, 12));
+            p.SetPitch(Get("Pitch", 0, -12, 12));
         }
 
         /// <summary>Starts, switches or (for Original) stops processing for one app. Throws if processing can't start.</summary>
@@ -677,9 +634,8 @@ namespace MKei
             if (off == MasterOff) return;
             if (off)
             {
-                _savedWhileOff = _pipelines.Values
-                    .Select(p => new SavedSource(p.ProcessId, p.Layout, p.VolumePercent, p.BassDb, p.MidDb, p.TrebleDb, p.PitchSemitones))
-                    .ToList();
+                _savedWhileOff = _pipelines.Values.Select(p => new SavedSource(p.ProcessId, p.ProcessName, p.Layout)).ToList();
+                foreach (var p in _pipelines.Values) SaveAppSettings(p.ProcessName, p);
                 foreach (uint pid in _pipelines.Keys.ToList())
                     StopProcessing(pid);
                 foreach (var (id, mic) in _mics.ToList())
@@ -695,13 +651,7 @@ namespace MKei
                 _savedWhileOff = null;
                 foreach (var s in saved)
                 {
-                    try
-                    {
-                        var p = SetLayout(s.Pid, s.Layout)!;
-                        p.SetVolume(s.Volume);
-                        p.SetEq(s.Bass, s.Mid, s.Treble);
-                        p.SetPitch(s.Pitch);
-                    }
+                    try { LoadAppSettings(s.Name, SetLayout(s.Pid, s.Layout)!); }
                     catch { } // app exited or can't be processed any more - it just stays Original
                 }
             }
@@ -854,7 +804,7 @@ namespace MKei
             _micHint.Text = mics.Count == 0
                 ? "No microphones found."
                 : virtualMic != null
-                    ? $"Routed microphones go to the virtual mic \"{VirtualMicName(virtualMic)}\" - pick it as your microphone in Discord, OBS or games. Two routed mics are mixed together."
+                    ? $"Routed microphones go to the virtual mic \"{VirtualMicName(virtualMic)}\" - pick it as your microphone in Discord, OBS or games. One microphone can be routed at a time."
                     : NeedSecondCable + " Testing and settings work without it.";
             UpdateMicMeterTimer();
         }
@@ -877,7 +827,7 @@ namespace MKei
             var card = new CardPanel { Size = new Size(680, 136), Padding = Padding.Empty };
             string state = routed ? "Routed to the virtual mic"
                 : s.Routed && MasterOff ? "Routing paused - processing is off"
-                : s.Routed && _micFailed.Contains(id) ? "Couldn't route - see the note below the cards"
+                : s.Routed && _micFailed.TryGetValue(id, out var failure) ? $"Couldn't route ({failure.Error}) - retrying"
                 : "Not routed";
             var track = new Panel { BackColor = Theme.TrackOff, Location = new Point(18, 64), Size = new Size(300, 8) };
             var fill = new Panel { BackColor = Theme.Good, Size = new Size(0, 8) };
@@ -910,7 +860,7 @@ namespace MKei
             card.Controls.AddRange(new Control[]
             {
                 new Label { Text = DeviceNames.Of(m), Font = Theme.Heading, ForeColor = Theme.Ink, BackColor = Theme.Card, AutoEllipsis = true, Location = new Point(18, 14), Size = new Size(440, 22) },
-                new Label { Text = state + (testing ? ", testing" : ""), Font = Theme.BodySmall, ForeColor = routed ? Theme.Good : Theme.InkMuted, BackColor = Theme.Card, Location = new Point(18, 38), Size = new Size(440, 18) },
+                new Label { Text = state + (testing ? ", testing" : ""), Font = Theme.BodySmall, ForeColor = routed ? Theme.Good : Theme.InkMuted, BackColor = Theme.Card, AutoEllipsis = true, Location = new Point(18, 38), Size = new Size(440, 18) },
                 track,
                 new Label { Text = "Volume", Font = Theme.Heading, ForeColor = Theme.InkMuted, BackColor = Theme.Card, AutoSize = true, Location = new Point(18, 90) },
                 slider, value, route, test, settings,
@@ -925,9 +875,10 @@ namespace MKei
             if (_mics.TryGetValue(m.ID, out var p)) return p;
             string id = m.ID;
             p = new MicPipeline(m, MicSettingsFor(id));
-            p.Failed += _ => BeginInvoke(() =>
+            p.Failed += ex => BeginInvoke(() =>
             {
-                _micFailed.Add(id);
+                if (!_mics.TryGetValue(id, out var current) || current != p) return; // an older pipeline, already replaced
+                _micFailed[id] = (ex.Message, DateTime.Now);
                 StopMic(id);
                 if (Visible && MicsTab) RefreshMics();
             });
@@ -962,33 +913,41 @@ namespace MKei
                     return;
                 SetMasterOff(false);
             }
-            try
+            if (s.Routed)
+                UnrouteMic(id);
+            else
             {
-                if (!s.Routed)
+                // The virtual mic is held exclusively (see MicPipeline.Output), so only one mic can feed it: switch over.
+                foreach (string other in _routedMicIds.Where(o => o != id).ToList()) UnrouteMic(other);
+                try
                 {
                     var virtualMic = FindVirtualMicInput() ?? throw new InvalidOperationException(NeedSecondCable);
                     EnsureMic(m).SetRouted(virtualMic);
                     s.Routed = true;
+                    s.Save(id);
+                    _routedMicIds.Add(id);
+                    _micFailed.Remove(id);
                 }
-                else
+                catch (Exception ex)
                 {
-                    s.Routed = false;
-                    if (_mics.TryGetValue(id, out var p)) p.SetRouted(null);
                     ReleaseMicIfIdle(id);
+                    MessageBox.Show(this, ex.Message, "Couldn't route this microphone");
                 }
             }
-            catch (Exception ex)
-            {
-                s.Routed = false;
-                ReleaseMicIfIdle(id);
-                MessageBox.Show(this, ex.Message, "Couldn't route this microphone");
-            }
-            s.Save(id);
-            if (s.Routed) _routedMicIds.Add(id); else _routedMicIds.Remove(id);
-            _micFailed.Remove(id);
             _lastMicSignature = null;
             RefreshMics();
             UpdateTick();
+        }
+
+        private void UnrouteMic(string id)
+        {
+            var s = MicSettingsFor(id);
+            s.Routed = false;
+            s.Save(id);
+            _routedMicIds.Remove(id);
+            _micFailed.Remove(id);
+            if (_mics.TryGetValue(id, out var p)) p.SetRouted(null);
+            ReleaseMicIfIdle(id);
         }
 
         private void ToggleMicTest(MMDevice m)
@@ -1020,39 +979,39 @@ namespace MKei
             using (var editor = new MicEditor(DeviceNames.Of(m), p))
                 editor.ShowDialog(this);
             _editingMicId = null;
-            p.Settings.Save(m.ID);
+            p.SaveSettings(); // includes each plugin's current state
             ReleaseMicIfIdle(m.ID);
             _lastMicSignature = null;
             if (MicsTab) RefreshMics();
         }
 
         /// <summary>
-        /// Re-routes mics saved as routed that aren't running (startup, replugged, or processing
-        /// turned back on). Free when everything saved is already running.
+        /// Re-routes the mic saved as routed when it isn't running (startup, replugged, processing turned back on,
+        /// or its stream died). A failure is retried after MicRetryDelay. Free when the routed mic is already running.
         /// </summary>
         private void ApplySavedMics()
         {
             if (MasterOff || _routedMicIds.Count == 0) return;
-            if (_routedMicIds.All(id => _mics.TryGetValue(id, out var running) && running.Routed)) return;
+            if (_mics.Values.Any(p => p.Routed)) return; // only one mic can feed the virtual mic
 
-            var present = ListMics();
-            _micFailed.RemoveWhere(id => present.All(m => m.ID != id)); // unplugged → try again once it's back
-            MMDevice? virtualMic = null;
-            foreach (var m in present)
+            foreach (var m in ListMics())
             {
-                if (!_routedMicIds.Contains(m.ID) || _micFailed.Contains(m.ID)) continue;
-                if (_mics.TryGetValue(m.ID, out var running) && running.Routed) continue;
+                if (!_routedMicIds.Contains(m.ID)) continue;
+                if (_micFailed.TryGetValue(m.ID, out var failure) && DateTime.Now - failure.At < MicRetryDelay) continue;
                 try
                 {
-                    virtualMic ??= FindVirtualMicInput() ?? throw new InvalidOperationException("No virtual mic");
+                    var virtualMic = FindVirtualMicInput() ?? throw new InvalidOperationException("no virtual mic cable found");
                     EnsureMic(m).SetRouted(virtualMic);
-                    _lastMicSignature = null;
+                    _micFailed.Remove(m.ID);
                 }
-                catch
+                catch (Exception ex)
                 {
-                    _micFailed.Add(m.ID);
+                    _micFailed[m.ID] = (ex.Message, DateTime.Now);
                     ReleaseMicIfIdle(m.ID);
                 }
+                _lastMicSignature = null;
+                if (Visible && MicsTab) RefreshMics();
+                return;
             }
         }
 
@@ -1092,14 +1051,14 @@ namespace MKei
 
         private static string FileStem(MascotPage page) => page == MascotPage.Apps ? "apps" : "mics";
 
-        /// <summary>The page's own upload, else a single upload saved before per-page mascots existed (it covers both).</summary>
+        /// <summary>The page's own upload, if any.</summary>
         private static string? CustomMascotPath(MascotPage page)
         {
             try
             {
-                if (!Directory.Exists(CustomMascotFolder)) return null;
-                return Directory.GetFiles(CustomMascotFolder, FileStem(page) + ".*").FirstOrDefault()
-                    ?? Directory.GetFiles(CustomMascotFolder, "custom.*").FirstOrDefault();
+                return Directory.Exists(CustomMascotFolder)
+                    ? Directory.GetFiles(CustomMascotFolder, FileStem(page) + ".*").FirstOrDefault()
+                    : null;
             }
             catch { return null; }
         }
@@ -1136,7 +1095,6 @@ namespace MKei
                 using (LoadImageUnlocked(dialog.FileName)) { } // proves it's an image Windows can read before replacing anything
 
                 Directory.CreateDirectory(CustomMascotFolder);
-                SplitSharedMascot();
                 foreach (var old in Directory.GetFiles(CustomMascotFolder, FileStem(page) + ".*")) File.Delete(old);
                 File.Copy(dialog.FileName, Path.Combine(CustomMascotFolder, FileStem(page) + Path.GetExtension(dialog.FileName).ToLowerInvariant()));
                 RebuildMascots();
@@ -1151,7 +1109,6 @@ namespace MKei
         {
             try
             {
-                SplitSharedMascot();
                 foreach (var old in Directory.GetFiles(CustomMascotFolder, FileStem(page) + ".*")) File.Delete(old);
             }
             catch (Exception ex)
@@ -1159,21 +1116,6 @@ namespace MKei
                 MessageBox.Show(this, ex.Message, "Couldn't remove the custom mascot");
             }
             RebuildMascots();
-        }
-
-        /// <summary>
-        /// Turns a single upload from before per-page mascots (custom.*, shown on both pages) into one copy per
-        /// page, so changing one page keeps the other as it was.
-        /// </summary>
-        private static void SplitSharedMascot()
-        {
-            if (!Directory.Exists(CustomMascotFolder)) return;
-            string? shared = Directory.GetFiles(CustomMascotFolder, "custom.*").FirstOrDefault();
-            if (shared == null) return;
-            foreach (var page in new[] { MascotPage.Apps, MascotPage.Mics })
-                if (!Directory.GetFiles(CustomMascotFolder, FileStem(page) + ".*").Any())
-                    File.Copy(shared, Path.Combine(CustomMascotFolder, FileStem(page) + Path.GetExtension(shared)));
-            File.Delete(shared);
         }
 
         /// <summary>Reads an image without keeping the file locked (so it can be replaced or deleted later).</summary>
@@ -1242,20 +1184,13 @@ namespace MKei
 
             var fitted = new Bitmap(box.Width, box.Height);
             using var g = Graphics.FromImage(fitted);
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.CompositingQuality = CompositingQuality.HighQuality;
             if (framed)
             {
                 var frame = Rectangle.Inflate(dest, pad, pad);
                 using (var fill = new SolidBrush(Theme.Card)) g.FillRectangle(fill, frame);
                 using (var edge = new Pen(Theme.CardBorder)) g.DrawRectangle(edge, frame.X, frame.Y, frame.Width - 1, frame.Height - 1);
             }
-            using (var attributes = new System.Drawing.Imaging.ImageAttributes())
-            {
-                attributes.SetWrapMode(WrapMode.TileFlipXY); // no dark fringe at the edges when downscaling
-                g.DrawImage(source, dest, 0, 0, source.Width, source.Height, GraphicsUnit.Pixel, attributes);
-            }
+            Theme.DrawResampled(g, source, dest);
             return fitted;
         }
 
@@ -1383,13 +1318,13 @@ namespace MKei
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, $"Couldn't check GitHub for updates.\n\n{ex.Message}", "Check for updates");
+                MessageBox.Show(this, $"MKei could not check for updates. Please check your internet connection and try again later.\n\n{ex.Message}", "Check for updates");
                 return;
             }
 
             if (!IsNewerRelease(tag, typeof(MainForm).Assembly.GetName().Version ?? new Version(0, 0)))
             {
-                MessageBox.Show(this, $"You're on the latest version ({AppVersion}).", "Check for updates");
+                MessageBox.Show(this, $"You are using the latest version of MKei ({AppVersion}).", "Check for updates");
                 return;
             }
 
@@ -1399,7 +1334,8 @@ namespace MKei
             {
                 Caption = "Check for updates",
                 Heading = $"MKei {tag.TrimStart('v', 'V')} is available",
-                Text = $"You have {AppVersion}. Update now downloads the installer, runs it and closes MKei. Your settings are kept." +
+                Text = $"You are using version {AppVersion}. Click Update now to download the MKei Setup Wizard, which will guide you " +
+                       "through the update. MKei will close so it can be updated; your settings are preserved." +
                        $"\n\n<a href=\"{RepoUrl}\">{RepoUrl}</a>",
                 EnableLinks = true,
                 Buttons = { update, notNow },
@@ -1428,7 +1364,7 @@ namespace MKei
                             await file.WriteAsync(buffer.AsMemory(0, n), cancel.Token);
                             done += n;
                             int percent = total > 0 ? (int)(done * 100 / total) : 0;
-                            if (percent != shown) page.Text = $"Downloading the installer… {shown = percent}%";
+                            if (percent != shown) page.Text = $"Downloading the MKei Setup Wizard… {shown = percent}%";
                         }
                     }
                     installer = path;
@@ -1437,7 +1373,7 @@ namespace MKei
                 catch (OperationCanceledException) { } // dialog closed mid-download
                 catch (Exception ex)
                 {
-                    page.Text = $"The download failed: {ex.Message}\n\n<a href=\"{RepoUrl}/releases/latest\">Download it from GitHub instead</a>";
+                    page.Text = $"The download could not be completed: {ex.Message}\n\n<a href=\"{RepoUrl}/releases/latest\">Download the update manually</a>";
                     update.Enabled = true;
                 }
             };
@@ -1451,7 +1387,7 @@ namespace MKei
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Couldn't start the installer");
+                MessageBox.Show(this, ex.Message, "The MKei Setup Wizard could not be started");
                 return;
             }
             // Same exit as a theme restart: hands every app back its normal output so setup can replace the exe.
@@ -1508,23 +1444,10 @@ namespace MKei
         private void LoadSettings()
         {
             RetargetAutostart();
-            try
-            {
-                using var key = Registry.CurrentUser.OpenSubKey(SettingsKey);
-                _minimizeToTray = Convert.ToInt32(key?.GetValue("MinimizeToTray", 1) ?? 1) != 0;
-            }
-            catch { }
+            _minimizeToTray = Reg.Int(SettingsKey, "MinimizeToTray", 1) != 0;
         }
 
-        private void SaveSettings()
-        {
-            try
-            {
-                using var key = Registry.CurrentUser.CreateSubKey(SettingsKey);
-                key.SetValue("MinimizeToTray", _minimizeToTray ? 1 : 0, RegistryValueKind.DWord);
-            }
-            catch { }
-        }
+        private void SaveSettings() => Reg.Set(SettingsKey, ("MinimizeToTray", _minimizeToTray ? 1 : 0));
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {

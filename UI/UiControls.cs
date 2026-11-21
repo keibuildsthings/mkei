@@ -11,8 +11,6 @@ namespace MKei
     internal sealed class RoundedButton : Button
     {
         public ButtonVariant Variant { get; set; } = ButtonVariant.Solid;
-        public Color AccentColor { get; set; } = Theme.Sage;
-        public Color AccentColorDark { get; set; } = Theme.SageDark;
 
         private bool _hover;
         private bool _pressed;
@@ -65,10 +63,10 @@ namespace MKei
                     text = Theme.Ink;
                     break;
                 default:
-                    fill = !enabled ? Theme.Mix(AccentColor, Theme.Card, 0.55)
-                         : _pressed ? AccentColorDark
-                         : _hover ? Theme.Mix(AccentColor, Theme.Ink, 0.10)
-                         : AccentColor;
+                    fill = !enabled ? Theme.Mix(Theme.Sage, Theme.Card, 0.55)
+                         : _pressed ? Theme.SageDark
+                         : _hover ? Theme.Mix(Theme.Sage, Theme.Ink, 0.10)
+                         : Theme.Sage;
                     border = fill;
                     text = Theme.AccentInk;
                     break;
@@ -194,8 +192,6 @@ namespace MKei
     /// <summary>Rounded card panel used to group related controls with a soft border.</summary>
     internal sealed class CardPanel : Panel
     {
-        public int Radius { get; set; } = Theme.Radius;
-
         // BackColor stays the page color (Theme.Window) so the corners outside the
         // rounded path show the page behind the card; the card itself is Theme.Card.
 
@@ -210,14 +206,60 @@ namespace MKei
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.SmoothingMode = Radius > 0 ? SmoothingMode.AntiAlias : SmoothingMode.None;
+            g.SmoothingMode = Theme.Radius > 0 ? SmoothingMode.AntiAlias : SmoothingMode.None;
             g.Clear(BackColor);
             var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-            using var path = Shapes.RoundRect(rect, Radius);
+            using var path = Shapes.RoundRect(rect, Theme.Radius);
             using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, path);
             using (var p = new Pen(Theme.CardBorder, 1f)) g.DrawPath(p, path);
         }
 
+    }
+
+    /// <summary>The shared look of the per-app and per-mic editor dialogs: frame, title, slider rows, Reset/Done.</summary>
+    internal static class ToolDialog
+    {
+        public static void Style(Form f, string title, int height, int width = 440)
+        {
+            f.Text = title;
+            f.ClientSize = new Size(width, height);
+            f.FormBorderStyle = FormBorderStyle.FixedDialog;
+            f.MaximizeBox = f.MinimizeBox = false;
+            f.ShowInTaskbar = false;
+            f.StartPosition = FormStartPosition.CenterParent;
+            f.BackColor = Theme.Window;
+            f.ForeColor = Theme.Ink;
+            f.Font = Theme.Body;
+            f.HandleCreated += (_, _) => WindowChrome.Apply(f, Theme.Window, Theme.Ink, Theme.CardBorder);
+            f.Controls.Add(new Label { Text = title, Font = Theme.Title, AutoEllipsis = true, Size = new Size(396, 26), Location = new Point(22, 16) });
+        }
+
+        public static string Db(int v) => v == 0 ? "0 dB" : $"{v:+0;-0} dB";
+        public static string Semitones(int v) => v == 0 ? "0 st" : $"{v:+0;-0} st";
+
+        public static Label Caption(string text, int y) =>
+            new() { Text = text, Font = Theme.Heading, ForeColor = Theme.InkMuted, AutoSize = true, Location = new Point(22, y) };
+
+        /// <summary>Caption, value readout and slider at y, then moves y down one row. The readout follows the slider.</summary>
+        public static (FlatSlider Slider, Label Value) Row(Form f, string label, int min, int max, Func<int, string> format, ref int y)
+        {
+            var value = new Label { ForeColor = Theme.Ink, Size = new Size(80, 20), Location = new Point(336, y), TextAlign = ContentAlignment.TopRight };
+            var slider = new FlatSlider { Minimum = min, Maximum = max, Location = new Point(20, y + 22), Size = new Size(400, 28), BackColor = Theme.Window };
+            slider.Scroll += (_, _) => value.Text = format(slider.Value);
+            f.Controls.AddRange(new Control[] { Caption(label, y), value, slider });
+            y += 52;
+            return (slider, value);
+        }
+
+        /// <summary>Reset (returned, for the caller to wire up) and Done at y.</summary>
+        public static RoundedButton ResetAndDone(Form f, int y)
+        {
+            var reset = new RoundedButton { Text = "Reset", Variant = ButtonVariant.Ghost, BackColor = Theme.Window, Size = new Size(96, 34), Location = new Point(212, y) };
+            var done = new RoundedButton { Text = "Done", BackColor = Theme.Window, Size = new Size(96, 34), Location = new Point(320, y), DialogResult = DialogResult.OK };
+            f.Controls.AddRange(new Control[] { reset, done });
+            f.AcceptButton = done;
+            return reset;
+        }
     }
 
     internal static class Shapes
