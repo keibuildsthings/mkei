@@ -8,18 +8,18 @@
 > - Hyou-chan is credited under CC BY 3.0. RNNoise is BSD-3-Clause; RNNoise.NET and NAudio are MIT.
 > - Optional Hi-Fi Cable is not bundled; obtain it from the [official VB-Audio page](https://vb-audio.com/Cable/).
 
-## 4.3.1 — 2026-12-01 (built, not released)
+## 4.3.1 — 2026-12-01
 
 - **Check for updates works again.** MKei now gets its updates from the new repository, [keibuildsthings/mkei](https://github.com/keibuildsthings/mkei). The old one (heyimnotkei/mkei) can't be reached by anyone else, so every update check failed with "404". Versions 4.0.1 to 4.3.0 still look in the old place: download 4.3.1 once by hand, and updates after that are automatic.
 
-## 4.3.0 — 2026-12-01 (built, not released)
+## 4.3.0 — 2026-12-01 (not released separately; included in 4.3.1)
 
 ### Apps
 
 - **Settings → Stereo and mono apps play on**: choose the device that apps set to Stereo or Mono play on (default: the Windows default output). With a virtual surround device as the default (for example Razer's "7.1 Surround Sound"), pick your real headphones here so stereo apps sound like plain stereo instead of going through the surround effect; 5.1 and 7.1 apps still play on the default.
 - Apps heard twice: some apps, most games included (for example Fortnite), choose their sound device only when they start, so they kept playing normally next to MKei's processed copy. MKei now detects this, shows "Heard twice: restart it" on the app, and explains that restarting the app fixes it.
 
-## 4.2.1 — 2026-12-01 (built, not released)
+## 4.2.1 — 2026-12-01 (not released separately; included in 4.3.1)
 
 ### Fixes
 
