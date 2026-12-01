@@ -7,7 +7,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>Assets\mono.ico</ApplicationIcon>
     <AssemblyName>MKei</AssemblyName>
-    <Version>4.2.0</Version>
+    <Version>4.3.1</Version>
     <RootNamespace>MKei</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

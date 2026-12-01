@@ -38,7 +38,13 @@ namespace MKei
             _test.BackColor = Theme.Window;
             _test.Size = new Size(140, 30);
             _test.Location = new Point(276, 45);
-            _test.Click += (_, _) => { _pipeline.SetMonitoring(!_pipeline.Monitoring); UpdateTestButton(); };
+            _test.Click += (_, _) =>
+            {
+                // Throws if the default output is a virtual cable or the device can't open; that used to crash MKei.
+                try { _pipeline.SetMonitoring(!_pipeline.Monitoring); }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "Couldn't test this microphone", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                UpdateTestButton();
+            };
             Controls.Add(_test);
             UpdateTestButton();
             Controls.Add(Note("Test lets you hear yourself - use headphones to avoid feedback.", 24, 80, 410));

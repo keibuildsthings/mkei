@@ -144,7 +144,12 @@ namespace MKei
             _eq.Process(x.AsSpan(0, n));
 
             if (s.Compressor > 0) Compress(x, n, s.Compressor / 100f);
-            foreach (var plugin in Plugins) plugin.Process(x, n);
+            if (Plugins.Length > 0)
+            {
+                foreach (var plugin in Plugins) plugin.Process(x, n);
+                // A misbehaving plugin can output NaN/infinity, which would stick in the pitch and echo buffers for good.
+                for (int i = 0; i < n; i++) if (!float.IsFinite(x[i])) x[i] = 0;
+            }
             if (s.Pitch != 0) PitchShift(x, n, s.Pitch);
             if (s.Echo > 0) Echo(x, n, s.Echo / 100f);
             if (s.Volume != 100) Scale(x, n, s.Volume / 100f);
@@ -270,6 +275,10 @@ namespace MKei
             impulse[0] = 1f;
             echoFx.Process(impulse, impulse.Length, echo);
             Trace.Assert(impulse[^1] == 0.5f, "echo repeats after 300 ms at half level");
+
+            Trace.Assert(VoiceFilter.LocalPath(@"\\server\share\x.vst3") == null && VoiceFilter.LocalPath("//server/share/x.vst3") == null
+                && VoiceFilter.LocalPath(@"\\?\UNC\server\share\x.vst3") == null && VoiceFilter.LocalPath(@"plugins\x.vst3") == null
+                && VoiceFilter.LocalPath(@"C:\VST\x.vst3") == @"C:\VST\x.vst3", "voice filters never reach for network or relative plugin paths");
         }
     }
 
@@ -298,7 +307,7 @@ namespace MKei
         private readonly object _lock = new();
         private Output? _cable, _monitor;
         private float[] _mono = Array.Empty<float>(), _resampled = Array.Empty<float>();
-        private bool _disposed;
+        private bool _disposed, _pluginsReleased;
 
         public MicPipeline(MMDevice mic, MicSettings settings)
         {
@@ -391,6 +400,9 @@ namespace MKei
         /// <summary>Copies each loaded plugin's current state into the settings, ready to save.</summary>
         public void SyncPluginStates()
         {
+            // After Dispose the plugins are gone, and the settings already hold their last states: keep them
+            // (overwriting with the now-empty list would make SaveSettings erase the mic's saved plugins).
+            if (_pluginsReleased) return;
             foreach (var e in _plugins.Where(e => e.Plugin != null))
                 e.Slot = e.Slot with { ComponentState = e.Plugin!.GetComponentState(), ControllerState = e.Plugin.GetControllerState() };
             Settings.Plugins = _plugins.Select(e => e.Slot).ToList();
@@ -475,6 +487,7 @@ namespace MKei
             _monitor?.Dispose();
             _cable = _monitor = null;
             SyncPluginStates(); // the mic's cached settings reload these the next time it starts
+            _pluginsReleased = true;
             lock (_lock)
             {
                 _fx.Plugins = Array.Empty<Vst3Plugin>();
@@ -640,11 +653,12 @@ namespace MKei
 
             var notes = new List<string>();
             var slots = new List<PluginSlot>();
-            foreach (var p in data.Plugins)
+            foreach (var p in data.Plugins ?? new())
             {
+                if (p == null || string.IsNullOrWhiteSpace(p.Path)) continue;
                 string? path = Locate(p.Path);
-                if (path == null && (File.Exists(p.Path) || Directory.Exists(p.Path)) && !p.Path.StartsWith(@"\\") && confirmLocation(p.Path))
-                    path = p.Path;
+                if (path == null && LocalPath(p.Path) is string local && (File.Exists(local) || Directory.Exists(local)) && confirmLocation(local))
+                    path = local;
                 if (path == null)
                 {
                     notes.Add($"{p.Name}: not installed on this computer (expected in the VST3 folder).");
@@ -652,7 +666,7 @@ namespace MKei
                 }
                 slots.Add(new PluginSlot(path, FromBase64(p.ComponentState), FromBase64(p.ControllerState)));
             }
-            foreach (var (name, value) in data.Tools) mic.Settings.Set(name, value);
+            foreach (var (name, value) in data.Tools ?? new()) mic.Settings.Set(name, value);
             mic.ReplacePlugins(slots);
             notes.AddRange(mic.Plugins.Where(e => e.Plugin == null).Select(e => $"{e.Name}: {e.Error}"));
             return notes.Count == 0 ? null : "Some plugins could not be loaded:\n\n" + string.Join("\n", notes);
@@ -665,6 +679,23 @@ namespace MKei
             string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "VST3");
             if (name.Length == 0 || name.IndexOfAny(new[] { '*', '?' }) >= 0 || !Directory.Exists(folder)) return null;
             try { return Directory.EnumerateFileSystemEntries(folder, name, SearchOption.AllDirectories).FirstOrDefault(); }
+            catch { return null; }
+        }
+
+        /// <summary>
+        /// The full path if it's an absolute path on a local drive, else null. Checked before the path is ever touched:
+        /// even File.Exists on a network path (\\server\share, //server/share, \\?\UNC\...) makes Windows connect to that
+        /// server and offer the user's sign-in hash, so a shared voice filter must not get that far.
+        /// </summary>
+        internal static string? LocalPath(string path)
+        {
+            try
+            {
+                if (!Path.IsPathFullyQualified(path)) return null; // relative paths and "C:foo" depend on the current folder
+                string full = Path.GetFullPath(path);
+                if (full.StartsWith(@"\\") || full.StartsWith("//")) return null; // UNC and device paths
+                return new DriveInfo(full[..2]).DriveType is DriveType.Fixed or DriveType.Removable ? full : null; // not mapped network drives
+            }
             catch { return null; }
         }
 

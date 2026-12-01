@@ -1,6 +1,6 @@
 # MKei
 
-MKei is a Windows audio app that processes each application's audio separately: channel layout (mono, stereo, 5.1, 7.1), volume, bass/mid/treble and pitch, per app, without changing your default output device. The current app version is **MKei 4.2.0** (the latest published release is 4.0.1).
+MKei is a Windows audio app that processes each application's audio separately: channel layout (mono, stereo, 5.1, 7.1), volume, bass/mid/treble and pitch, per app, without changing your default output device. The current app version is **MKei 4.3.1**.
 
 > **CREDITS AND THIRD-PARTY TERMS — PLEASE READ**
 > MKei includes human-drawn artwork, Kasane Teto official art with non-commercial use terms, NAudio, RNNoise/RNNoise.NET, and the VB-Audio VB-CABLE donationware driver. Creators, licenses, notices, and restrictions are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). The setup displays the notices before installation and installs a copy beside MKei. MKei is free, non-commercial software and is not affiliated with VB-Audio.
@@ -14,9 +14,9 @@ MKei is a Windows audio app that processes each application's audio separately: 
 
 ## Install
 
-1. Download and run [MKei 4.0.1 Setup.exe](https://github.com/heyimnotkei/mkei/releases/download/v4.0.1/MKei.4.0.1.Setup.exe). Approve the administrator prompt to install MKei for all users. Read the credits and third-party terms shown before installation.
+1. Download and run the latest **MKei Setup.exe** from [Releases](https://github.com/keibuildsthings/mkei/releases/latest). Approve the administrator prompt to install MKei for all users. Read the credits and third-party terms shown before installation.
 2. Setup offers to install VB-Audio's VB-CABLE driver. The bundled driver is donationware; its origin and support link are listed in the notices. Restart Windows after driver installation.
-3. MKei is installed under Program Files, has a shared Start-menu shortcut, and appears in Windows Installed Apps and Revo Uninstaller. If VB-CABLE is already installed, use the [standalone MKei 4.0.1.exe](https://github.com/heyimnotkei/mkei/releases/download/v4.0.1/MKei.4.0.1.exe). The [third-party notices](https://github.com/heyimnotkei/mkei/releases/download/v4.0.1/THIRD-PARTY-NOTICES.txt) are also a separate release download. If no binaries are published yet, build from source using the steps below.
+3. MKei is installed under Program Files, has a shared Start-menu shortcut, and appears in Windows Installed Apps and Revo Uninstaller. If VB-CABLE is already installed, use the standalone **MKei.exe** from the same release. The third-party notices are also a separate release download. If no binaries are published yet, build from source using the steps below.
 4. Common audio apps with active audio appear under **Now playing**; every other source appears under **All sources**. Click one to open its editor.
 5. Choose a **channel layout** to process that app, then adjust **volume**, **bass**, **mid**, **treble** and **pitch**. Changes apply live. Pick **Original** to stop processing it.
 
@@ -67,4 +67,4 @@ The script publishes a self-contained Windows x64 executable to `publish/` and a
 
 ## Source
 
-Repository: [heyimnotkei/mkei](https://github.com/heyimnotkei/mkei). See [CHANGELOG.md](CHANGELOG.md). Third-party art, software licenses, and VB-CABLE donationware terms are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt); include that file when you distribute MKei.
+Repository: [keibuildsthings/mkei](https://github.com/keibuildsthings/mkei) (moved from heyimnotkei/mkei, which is no longer reachable). See [CHANGELOG.md](CHANGELOG.md). Third-party art, software licenses, and VB-CABLE donationware terms are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt); include that file when you distribute MKei.

@@ -288,7 +288,7 @@ function Invoke-Install {
             InstallLocation = $target
             DisplayIcon = $installedExe
             UninstallString = $uninstallCommand
-            URLInfoAbout = 'https://github.com/heyimnotkei/mkei'
+            URLInfoAbout = 'https://github.com/keibuildsthings/mkei'
             NoModify = 1
             NoRepair = 1
             EstimatedSize = [int][Math]::Ceiling((Get-Item -LiteralPath $installedExe).Length / 1KB)

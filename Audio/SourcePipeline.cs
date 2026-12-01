@@ -104,10 +104,11 @@ namespace MKei
             }
         }
 
-        public void SetLayout(ChannelLayout layout)
+        /// <summary>Switches layout; <paramref name="reopen"/> also restarts the output on the same layout (its device setting changed).</summary>
+        public void SetLayout(ChannelLayout layout, bool reopen = false)
         {
             if (layout == ChannelLayout.Original) throw new ArgumentException("Original means no pipeline.");
-            if (layout == Layout && _output != null) return;
+            if (layout == Layout && _output != null && !reopen) return;
 
             Layout = layout;
             _output?.Dispose();
@@ -118,7 +119,7 @@ namespace MKei
                 _ => WaveFormat.CreateIeeeFloatWaveFormat(ProcessLoopbackCapture.SampleRate, 2),
             };
 
-            var device = DefaultListeningOutput();
+            var device = layout is ChannelLayout.Stereo or ChannelLayout.Mono ? StereoOutput() : DefaultListeningOutput();
             _output = new WasapiOut(device, AudioClientShareMode.Shared, true, 30);
             _output.Init(this);
             _output.Play();
@@ -137,6 +138,32 @@ namespace MKei
                     $"Your Windows default output is \"{name}\", a virtual cable, so you wouldn't hear anything. " +
                     "Set your speakers or headphones as the default in Settings → System → Sound → Output, then try again.");
             return device;
+        }
+
+        /// <summary>
+        /// Settings → "Stereo and mono apps play on": a device ID, or null for the Windows default. Virtual surround
+        /// devices (e.g. Razer's "7.1 Surround Sound") process everything played into them, stereo included, so
+        /// stereo/mono apps can go straight to the real headphones instead.
+        /// </summary>
+        internal static string? StereoOutputId
+        {
+            get => Reg.Get(Reg.Root, "StereoOutput") as string is { Length: > 0 } id ? id : null;
+            set => Reg.Set(Reg.Root, ("StereoOutput", value ?? ""));
+        }
+
+        /// <summary>The chosen stereo/mono device if it's plugged in and active, else the Windows default.</summary>
+        private static MMDevice StereoOutput()
+        {
+            if (StereoOutputId is string id)
+            {
+                try
+                {
+                    var device = new MMDeviceEnumerator().GetDevice(id);
+                    if (device.State == DeviceState.Active) return device;
+                }
+                catch { } // removed: fall back
+            }
+            return DefaultListeningOutput();
         }
 
         public void SetVolume(int percent)

@@ -8,6 +8,28 @@
 > - Hyou-chan is credited under CC BY 3.0. RNNoise is BSD-3-Clause; RNNoise.NET and NAudio are MIT.
 > - Optional Hi-Fi Cable is not bundled; obtain it from the [official VB-Audio page](https://vb-audio.com/Cable/).
 
+## 4.3.1 — 2026-12-01 (built, not released)
+
+- **Check for updates works again.** MKei now gets its updates from the new repository, [keibuildsthings/mkei](https://github.com/keibuildsthings/mkei). The old one (heyimnotkei/mkei) can't be reached by anyone else, so every update check failed with "404". Versions 4.0.1 to 4.3.0 still look in the old place: download 4.3.1 once by hand, and updates after that are automatic.
+
+## 4.3.0 — 2026-12-01 (built, not released)
+
+### Apps
+
+- **Settings → Stereo and mono apps play on**: choose the device that apps set to Stereo or Mono play on (default: the Windows default output). With a virtual surround device as the default (for example Razer's "7.1 Surround Sound"), pick your real headphones here so stereo apps sound like plain stereo instead of going through the surround effect; 5.1 and 7.1 apps still play on the default.
+- Apps heard twice: some apps, most games included (for example Fortnite), choose their sound device only when they start, so they kept playing normally next to MKei's processed copy. MKei now detects this, shows "Heard twice: restart it" on the app, and explains that restarting the app fixes it.
+
+## 4.2.1 — 2026-12-01 (built, not released)
+
+### Fixes
+
+- If a microphone stopped working (unplugged, or its stream failed) while its Settings window was open, closing the window could erase that microphone's saved voice plugins, and clicking a plugin could crash MKei. The Settings window now closes with a message, and the plugins and their settings are kept.
+- **Test (hear yourself)** in a microphone's Settings window no longer crashes MKei when the test can't start (for example while the Windows default output is a virtual cable); it shows the reason instead.
+- Importing a voice filter no longer touches network locations: a plugin path on another computer (`\\server\share`, mapped network drives) or a relative path is ignored before Windows tries to reach it, so a shared filter file can't make Windows contact someone else's server.
+- A malformed voice filter file (empty sections) shows "could not be imported" instead of an error.
+- A plugin that outputs invalid audio (NaN or infinity) no longer silences the microphone for good through the pitch and echo tools.
+- MKei's window no longer opens partly off-screen (for example after starting in the tray, or on a second monitor); it's moved onto the screen under the mouse pointer.
+
 ## 4.2.0 — 2026-11-20 (built, not released)
 
 ### Microphone

@@ -90,6 +90,8 @@ namespace MKei
         private readonly Dictionary<string, Panel> _micMeters = new();
         private readonly System.Windows.Forms.Timer _micMeterTimer = new() { Interval = 50 };
         private string? _editingMicId;
+        private MicEditor? _micEditor;
+        private string? _micEditorStopped; // why the open editor's mic failed, shown once the editor has closed
         private string? _lastMicSignature;
 
         private readonly FlowLayoutPanel _cards = new();
@@ -123,6 +125,22 @@ namespace MKei
                 value = false;
             }
             base.SetVisibleCore(value);
+            if (value) KeepOnScreen();
+        }
+
+        /// <summary>
+        /// A tray start creates the window hidden, so CenterScreen never runs and Windows picks a default spot,
+        /// which can hang off a second monitor (as can a monitor being unplugged or rescaled). Whenever the
+        /// window is shown and isn't fully inside a screen's work area, centre it on the screen under the cursor.
+        /// </summary>
+        private void KeepOnScreen()
+        {
+            if (WindowState != FormWindowState.Normal) return;
+            if (Screen.AllScreens.Any(s => s.WorkingArea.Contains(Bounds))) return;
+            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            Location = new Point(
+                area.Left + Math.Max(0, (area.Width - Width) / 2),
+                area.Top + Math.Max(0, (area.Height - Height) / 2));
         }
 
         public MainForm(bool startInTray = false)
@@ -342,10 +360,12 @@ namespace MKei
         private Dictionary<uint, bool> ScanPids()
         {
             var found = new Dictionary<uint, bool>();
+            _heardTwice.Clear();
             foreach (var device in _enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
             {
                 try
                 {
+                    bool cable = IsVirtualCable(DeviceNames.Of(device));
                     var sessions = device.AudioSessionManager.Sessions;
                     for (int i = 0; i < sessions.Count; i++)
                     {
@@ -355,6 +375,7 @@ namespace MKei
                             if (pid == 0 || pid == Environment.ProcessId) continue;
                             bool playing = sessions[i].State == AudioSessionState.AudioSessionStateActive;
                             found[pid] = (found.TryGetValue(pid, out bool p) && p) || playing;
+                            if (playing && !cable && _pipelines.ContainsKey(pid)) _heardTwice.Add(pid);
                         }
                         catch { } // session went away mid-scan
                     }
@@ -406,7 +427,16 @@ namespace MKei
         }
 
         private string LayoutText(uint pid) =>
-            _pipelines.TryGetValue(pid, out var p) ? SourceEditor.LayoutNames[(int)p.Layout] : "Original";
+            !_pipelines.TryGetValue(pid, out var p) ? "Original"
+            : _heardTwice.Contains(pid) ? "Heard twice: restart it"
+            : SourceEditor.LayoutNames[(int)p.Layout];
+
+        /// <summary>
+        /// Processed apps that still play on a real device, so they're heard twice (original + processed). Moving an
+        /// app to the cable only works for apps that follow Windows' per-app device; games like Fortnite pick their
+        /// device once at launch. Windows remembers the route, so restarting the app fixes it. Filled by ScanPids.
+        /// </summary>
+        private readonly HashSet<uint> _heardTwice = new();
 
         private Control MakeCard(AudioSource s)
         {
@@ -424,7 +454,7 @@ namespace MKei
             };
             var state = new Label
             {
-                Text = $"{LayoutText(s.Pid)}, {(s.Playing ? "playing" : "idle")}",
+                Text = _heardTwice.Contains(s.Pid) ? LayoutText(s.Pid) : $"{LayoutText(s.Pid)}, {(s.Playing ? "playing" : "idle")}",
                 Font = Theme.BodySmall, ForeColor = processed ? Theme.Good : Theme.InkMuted, BackColor = Theme.Card,
                 Location = new Point(52, 40), Size = new Size(150, 20)
             };
@@ -490,6 +520,12 @@ namespace MKei
             if (_pipelines.TryGetValue(s.Pid, out var processed))
                 SaveAppSettings(s.ProcessName, processed);
             RefreshSources();
+            if (_heardTwice.Contains(s.Pid))
+                MessageBox.Show(this,
+                    $"{s.DisplayName} is still playing on your speakers or headphones as well, so you hear it twice.\n\n" +
+                    "Some apps, most games included, choose their sound device only when they start. Restart " +
+                    $"{s.DisplayName} while MKei is running: Windows remembers MKei's setting, so it will start on the processed sound only.",
+                    "Restart this app", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         /// <summary>Per-app volume/EQ/pitch, keyed by process name so it survives restarts of MKei and of the app.</summary>
@@ -879,6 +915,13 @@ namespace MKei
             {
                 if (!_mics.TryGetValue(id, out var current) || current != p) return; // an older pipeline, already replaced
                 _micFailed[id] = (ex.Message, DateTime.Now);
+                // The open Settings window edits this pipeline, which is about to be shut down: close it first
+                // (EditMic then saves the settings and tells the user once the window is gone).
+                if (_editingMicId == id && _micEditor is { IsDisposed: false })
+                {
+                    _micEditorStopped = ex.Message;
+                    _micEditor.Close();
+                }
                 StopMic(id);
                 if (Visible && MicsTab) RefreshMics();
             });
@@ -977,9 +1020,19 @@ namespace MKei
             }
             _editingMicId = m.ID;
             using (var editor = new MicEditor(DeviceNames.Of(m), p))
+            {
+                _micEditor = editor;
                 editor.ShowDialog(this);
+            }
+            _micEditor = null;
             _editingMicId = null;
-            p.SaveSettings(); // includes each plugin's current state
+            p.SaveSettings(); // includes each plugin's current state (or, if the mic failed meanwhile, the states it last had)
+            if (_micEditorStopped is string reason)
+            {
+                _micEditorStopped = null;
+                MessageBox.Show(this, $"The microphone stopped working ({reason}), so its settings window was closed. Your settings were saved.",
+                    "Microphone stopped", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
             ReleaseMicIfIdle(m.ID);
             _lastMicSignature = null;
             if (MicsTab) RefreshMics();
@@ -1037,6 +1090,7 @@ namespace MKei
         {
             Show();
             WindowState = FormWindowState.Normal;
+            KeepOnScreen();
             ShowInTaskbar = true;
             Activate();
         }
@@ -1263,6 +1317,35 @@ namespace MKei
             Close();
         }
 
+        /// <summary>Where Stereo and Mono apps play. 5.1/7.1 always use the Windows default (e.g. a virtual 7.1 headset device).</summary>
+        private ToolStripMenuItem CreateStereoOutputMenu()
+        {
+            var menu = new ToolStripMenuItem("Stereo and mono apps play on");
+            string? chosen = SourcePipeline.StereoOutputId;
+            void Add(string label, string? id) =>
+                menu.DropDownItems.Add(new ToolStripMenuItem(label, null, (_, _) => SetStereoOutput(id)) { Checked = id == chosen });
+            Add("Windows default output", null);
+            foreach (var d in _enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+                if (!IsVirtualCable(DeviceNames.Of(d))) Add(DeviceNames.Of(d), d.ID);
+            return menu;
+        }
+
+        private void SetStereoOutput(string? deviceId)
+        {
+            SourcePipeline.StereoOutputId = deviceId;
+            foreach (var (pid, p) in _pipelines.ToList())
+            {
+                if (p.Layout is not (ChannelLayout.Stereo or ChannelLayout.Mono)) continue;
+                try { p.SetLayout(p.Layout, reopen: true); }
+                catch (Exception ex)
+                {
+                    StopProcessing(pid);
+                    MessageBox.Show(this, ex.Message, $"Couldn't move {p.ProcessName}");
+                }
+            }
+            if (Visible) RefreshSources();
+        }
+
         private ContextMenuStrip CreateSettingsMenu()
         {
             var menu = new ContextMenuStrip();
@@ -1278,6 +1361,7 @@ namespace MKei
             autostart.Click += (_, _) => SetAutostart(!IsAutostartOn());
             menu.Items.Add(autostart);
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(CreateStereoOutputMenu());
             menu.Items.Add(CreateThemeMenu());
             menu.Items.Add(CreateMascotMenu());
             menu.Items.Add(new ToolStripSeparator());
@@ -1295,7 +1379,8 @@ namespace MKei
         // ---------------- Updates ----------------
         // Asks GitHub for the latest release; if it's newer, offers to download its Setup exe, run it and close MKei.
 
-        private const string RepoUrl = "https://github.com/heyimnotkei/mkei";
+        // The repository moved from heyimnotkei/mkei, which GitHub hides from signed-out visitors (every request 404s).
+        private const string Repo = "keibuildsthings/mkei", RepoUrl = "https://github.com/" + Repo;
         private static readonly HttpClient Http = new() { DefaultRequestHeaders = { { "User-Agent", "MKei-update-check" } } };
 
         /// <summary>True when a release tag like "v4.1.0" is newer than <paramref name="current"/> (compared as major.minor.build).</summary>
@@ -1310,7 +1395,7 @@ namespace MKei
             string tag, setupUrl;
             try
             {
-                using var doc = JsonDocument.Parse(await Http.GetStringAsync("https://api.github.com/repos/heyimnotkei/mkei/releases/latest"));
+                using var doc = JsonDocument.Parse(await Http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest"));
                 tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
                 setupUrl = doc.RootElement.GetProperty("assets").EnumerateArray()
                     .Select(a => a.GetProperty("browser_download_url").GetString() ?? "")
