@@ -7,7 +7,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>Assets\mono.ico</ApplicationIcon>
     <AssemblyName>MKei</AssemblyName>
-    <Version>4.3.1</Version>
+    <Version>4.4.0</Version>
+    <!-- The repo uses SHA-256 object IDs, which SourceLink rejects as "not a valid commit hash"; MKei needs no commit stamp. -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     <RootNamespace>MKei</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

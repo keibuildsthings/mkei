@@ -8,6 +8,13 @@
 > - Hyou-chan is credited under CC BY 3.0. RNNoise is BSD-3-Clause; RNNoise.NET and NAudio are MIT.
 > - Optional Hi-Fi Cable is not bundled; obtain it from the [official VB-Audio page](https://vb-audio.com/Cable/).
 
+## 4.4.0 — 2026-12-09
+
+### Apps
+
+- **Pinned apps**: the cards at the top of the Apps page are now apps you choose. Click **Pin** next to an app under All sources to add its card, and the **×** on a card to remove it. Pins are remembered per app. The built-in list of "common" apps is gone, so nothing is pinned until you pin it.
+- **Scrolling fixed**: with many apps open, All sources showed a horizontal scrollbar next to the vertical one. Both the cards and All sources now scroll up and down only, with a slim scrollbar in your theme's colors (mouse wheel, dragging and clicking the track all work).
+
 ## 4.3.1 — 2026-12-01
 
 - **Check for updates works again.** MKei now gets its updates from the new repository, [keibuildsthings/mkei](https://github.com/keibuildsthings/mkei). The old one (heyimnotkei/mkei) can't be reached by anyone else, so every update check failed with "404". Versions 4.0.1 to 4.3.0 still look in the old place: download 4.3.1 once by hand, and updates after that are automatic.

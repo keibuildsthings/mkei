@@ -189,6 +189,117 @@ namespace MKei
         }
     }
 
+    /// <summary>
+    /// Vertical-only scroll area with a thin scrollbar in the theme's colors (Windows' own scrollbars can't be
+    /// recolored, and a ListView/FlowLayoutPanel adds a horizontal one once the vertical one appears).
+    /// Put items in <see cref="Content"/>; it is always exactly as wide as the area minus the bar.
+    /// </summary>
+    internal sealed class ScrollBox : Panel, IMessageFilter
+    {
+        private const int BarWidth = 8, Gap = 4, WheelStep = 48;
+        public readonly FlowLayoutPanel Content;
+        private int _offset, _dragStartY, _dragStartOffset;
+        private bool _dragging;
+
+        public ScrollBox(FlowDirection direction)
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Content = new FlowLayoutPanel
+            {
+                FlowDirection = direction, WrapContents = direction == FlowDirection.LeftToRight,
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, Padding = Padding.Empty,
+            };
+            Content.SizeChanged += (_, _) => ScrollTo(_offset);
+            Controls.Add(Content);
+            Application.AddMessageFilter(this);
+            Disposed += (_, _) => Application.RemoveMessageFilter(this);
+        }
+
+        public int ContentWidth => Width - BarWidth - Gap;
+        private int MaxOffset => Math.Max(0, Content.Height - Height);
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            Content.MinimumSize = Content.MaximumSize = new Size(ContentWidth, 0);
+            ScrollTo(_offset);
+        }
+
+        protected override void OnBackColorChanged(EventArgs e)
+        {
+            base.OnBackColorChanged(e);
+            Content.BackColor = BackColor;
+        }
+
+        private void ScrollTo(int offset)
+        {
+            _offset = Math.Clamp(offset, 0, MaxOffset);
+            Content.Location = new Point(0, -_offset);
+            Invalidate(new Rectangle(Width - BarWidth, 0, BarWidth, Height));
+        }
+
+        /// <summary>Scrollbar thumb, or empty when everything fits.</summary>
+        private Rectangle Thumb
+        {
+            get
+            {
+                if (MaxOffset == 0) return Rectangle.Empty;
+                int h = Math.Max(24, Height * Height / Content.Height);
+                return new Rectangle(Width - BarWidth, (Height - h) * _offset / MaxOffset, BarWidth, h);
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(BackColor);
+            var thumb = Thumb;
+            if (thumb.IsEmpty) return;
+            bool round = Theme.ButtonRadius > 0;
+            g.SmoothingMode = round ? SmoothingMode.AntiAlias : SmoothingMode.None;
+            using (var b = new SolidBrush(Theme.TrackOff))
+            using (var path = Shapes.RoundRect(new Rectangle(Width - BarWidth, 0, BarWidth - 1, Height - 1), round ? BarWidth : 0))
+                g.FillPath(b, path);
+            using (var b = new SolidBrush(_dragging ? Theme.SageDark : Theme.Sage))
+            using (var path = Shapes.RoundRect(new Rectangle(thumb.X, thumb.Y, thumb.Width - 1, thumb.Height - 1), round ? BarWidth : 0))
+                g.FillPath(b, path);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            var thumb = Thumb;
+            if (thumb.IsEmpty || e.X < Width - BarWidth) return;
+            if (!thumb.Contains(e.Location)) ScrollTo(_offset + (e.Y < thumb.Y ? -Height : Height)); // page up/down
+            else { _dragging = true; _dragStartY = e.Y; _dragStartOffset = _offset; Invalidate(); }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int track = Height - Thumb.Height;
+            if (_dragging && track > 0) ScrollTo(_dragStartOffset + (e.Y - _dragStartY) * MaxOffset / track);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            _dragging = false;
+            Invalidate();
+        }
+
+        /// <summary>The wheel goes to whichever child is under the pointer (cards, rows, labels), so it's caught here for the whole area.</summary>
+        public bool PreFilterMessage(ref System.Windows.Forms.Message m)
+        {
+            const int WM_MOUSEWHEEL = 0x020A;
+            if (m.Msg != WM_MOUSEWHEEL || !Visible || MaxOffset == 0 || FindForm() is not { } form || Form.ActiveForm != form) return false;
+            if (!ClientRectangle.Contains(PointToClient(Cursor.Position))) return false;
+            int delta = (short)((long)m.WParam >> 16);
+            ScrollTo(_offset - delta * WheelStep / 120);
+            return true;
+        }
+    }
+
     /// <summary>Rounded card panel used to group related controls with a soft border.</summary>
     internal sealed class CardPanel : Panel
     {

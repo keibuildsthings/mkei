@@ -17,23 +17,8 @@ namespace MKei
 {
     public sealed class MainForm : Form
     {
-        /// <summary>
-        /// Apps shown as cards. Everything else with an audio session is still listed under
-        /// All sources and edits the same way. Process names, lowercase, no ".exe".
-        /// </summary>
-        private static readonly HashSet<string> CommonAudioApps = new(StringComparer.OrdinalIgnoreCase)
-        {
-            // browsers
-            "chrome", "msedge", "firefox", "floorp", "brave", "opera", "opera_gx", "vivaldi", "librewolf", "waterfox", "zen", "arc", "helium",
-            // music / video
-            "spotify", "applemusic", "amplibraryagent", "itunes", "tidal", "deezer", "amazon music", "youtube music desktop app",
-            "foobar2000", "aimp", "musicbee", "winamp", "vlc", "mpv", "mpc-hc64", "mpc-be64", "potplayermini64", "wmplayer",
-            "music.ui", "microsoft.media.player", "plex", "plexamp",
-            // voice / chat
-            "discord", "vesktop", "slack", "teams", "ms-teams", "zoom", "telegram", "whatsapp", "signal", "teamspeak", "mumble",
-            // game launchers
-            "steamwebhelper", "steam",
-        };
+        /// <summary>Apps the user pinned (process names): shown as cards under "Pinned" while they have audio open. Saved per app as "Pinned".</summary>
+        private readonly HashSet<string> _pinned = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Windows components that own an audio session but aren't real sources; never listed.</summary>
         private static readonly HashSet<string> HiddenSystemProcesses = new(StringComparer.OrdinalIgnoreCase)
@@ -72,6 +57,7 @@ namespace MKei
         private readonly PictureBox _mascot = new() { SizeMode = PictureBoxSizeMode.Normal, BackColor = Theme.Sidebar }; // images are pre-fitted to its exact size
         private Image? _mascotApps, _mascotMics; // fitted once per source change, not on every tab switch
         private readonly ToolTip _mascotCredit = new();
+        private readonly ToolTip _tips = new();
         private bool _customApps, _customMics; // per page: is the user's own image showing (no theme credit then)
         private readonly Panel _appsPage = new() { Location = new Point(SidebarWidth, 40), Size = new Size(720, 556), BackColor = Theme.Window };
         private readonly Panel _micsPage = new() { Location = new Point(SidebarWidth, 40), Size = new Size(720, 556), BackColor = Theme.Window, Visible = false };
@@ -94,9 +80,9 @@ namespace MKei
         private string? _micEditorStopped; // why the open editor's mic failed, shown once the editor has closed
         private string? _lastMicSignature;
 
-        private readonly FlowLayoutPanel _cards = new();
+        private readonly ScrollBox _cards = new(FlowDirection.LeftToRight) { Location = new Point(20, 30), Size = new Size(684, 194) };
         private readonly Label _noCards = new();
-        private readonly ListView _allList = new();
+        private readonly ScrollBox _allList = new(FlowDirection.TopDown) { Location = new Point(1, 1), Size = new Size(678, 288) };
         private readonly ImageList _icons = new() { ImageSize = new Size(28, 28), ColorDepth = ColorDepth.Depth32Bit };
         private readonly RoundedButton _btnSettings = new();
         private readonly RoundedButton _btnMaster = new();
@@ -165,13 +151,9 @@ namespace MKei
             Controls.Add(_appsPage);
             Controls.Add(_micsPage);
 
-            _appsPage.Controls.Add(Heading("Now playing", 0));
-            _cards.Location = new Point(20, 30);
-            _cards.Size = new Size(684, 194);
-            _cards.AutoScroll = true;
+            _appsPage.Controls.Add(Heading("Pinned", 0));
             _cards.BackColor = Theme.Window;
             _appsPage.Controls.Add(_cards);
-            _noCards.Text = "(´・ω・`)  No common audio apps have audio open right now. Everything else is under All sources.";
             _noCards.ForeColor = Theme.InkMuted;
             _noCards.AutoSize = true;
             _noCards.Location = new Point(24, 38);
@@ -179,23 +161,7 @@ namespace MKei
 
             _appsPage.Controls.Add(Heading("All sources", 232));
             var listCard = new CardPanel { Location = new Point(20, 254), Size = new Size(680, 290) };
-            _allList.Location = new Point(1, 1);
-            _allList.Size = new Size(678, 288);
-            _allList.View = View.Details;
-            _allList.FullRowSelect = true;
-            _allList.MultiSelect = false;
-            _allList.SmallImageList = _icons;
-            _allList.HeaderStyle = ColumnHeaderStyle.None;
-            _allList.BorderStyle = BorderStyle.None;
             _allList.BackColor = Theme.Window;
-            _allList.OwnerDraw = true;
-            _allList.Columns.Add("Source", -2); // -2 = stretch to fill the list
-            _allList.DrawItem += (_, e) => e.DrawDefault = false; // all drawing happens in DrawSubItem
-            _allList.DrawSubItem += AllList_DrawSubItem;
-            _allList.MouseClick += (_, _) =>
-            {
-                if (_allList.SelectedItems.Count > 0) Edit((AudioSource)_allList.SelectedItems[0].Tag!);
-            };
             listCard.Controls.Add(_allList);
             _appsPage.Controls.Add(listCard);
             BuildMicPage();
@@ -393,34 +359,47 @@ namespace MKei
             FixLeftoverRoutes(unprocessed);
             ApplySavedLayouts(unprocessed);
 
-            string signature = string.Join("|", sources.Select(s => $"{s.Pid}:{s.Playing}:{LayoutText(s.Pid)}"));
+            string signature = string.Join("|", sources.Select(s => $"{s.Pid}:{s.Playing}:{LayoutText(s.Pid)}:{_pinned.Contains(s.ProcessName)}"));
             if (signature == _lastSourcesSignature) return; // nothing changed - skip the redraw
             _lastSourcesSignature = signature;
 
-            _cards.SuspendLayout();
-            ClearCards();
-            foreach (var s in sources.Where(s => CommonAudioApps.Contains(s.ProcessName)))
-                _cards.Controls.Add(MakeCard(s));
-            _cards.ResumeLayout();
-            _noCards.Visible = _cards.Controls.Count == 0;
+            _cards.Content.SuspendLayout();
+            DisposeAll(_cards.Content.Controls);
+            foreach (var s in sources.Where(s => _pinned.Contains(s.ProcessName)))
+                _cards.Content.Controls.Add(MakeCard(s));
+            _cards.Content.ResumeLayout();
+            _noCards.Visible = _cards.Content.Controls.Count == 0;
+            _cards.Visible = !_noCards.Visible; // the empty area would otherwise cover the hint
+            _noCards.Text = _pinned.Count == 0
+                ? "(´・ω・`)  Nothing pinned yet. Click \"Pin\" next to an app under All sources to keep it up here."
+                : "(´・ω・`)  None of your pinned apps have audio open right now. Everything else is under All sources.";
 
-            _allList.BeginUpdate();
-            _allList.Items.Clear();
-            foreach (var s in sources)
-                _allList.Items.Add(new ListViewItem(s.DisplayName) { ImageKey = s.ProcessName, Tag = s });
-            _allList.EndUpdate();
+            _allList.Content.SuspendLayout();
+            DisposeAll(_allList.Content.Controls);
+            for (int i = 0; i < sources.Count; i++)
+                _allList.Content.Controls.Add(MakeRow(sources[i], i));
+            _allList.Content.ResumeLayout();
         }
 
-        private void ClearCards()
+        private static void DisposeAll(Control.ControlCollection controls)
         {
-            for (int i = _cards.Controls.Count - 1; i >= 0; i--)
-                _cards.Controls[i].Dispose();
+            for (int i = controls.Count - 1; i >= 0; i--)
+                controls[i].Dispose();
+        }
+
+        private void TogglePin(string processName)
+        {
+            bool pin = _pinned.Add(processName);
+            if (!pin) _pinned.Remove(processName);
+            Reg.Set(AppKey(processName), ("Pinned", pin ? 1 : 0));
+            _lastSourcesSignature = null;
+            RefreshSources();
         }
 
         private void ClearSources()
         {
-            ClearCards();
-            _allList.Items.Clear();
+            DisposeAll(_cards.Content.Controls);
+            DisposeAll(_allList.Content.Controls);
             _icons.Images.Clear();
             _processInfo.Clear();
             _lastSourcesSignature = null;
@@ -450,41 +429,73 @@ namespace MKei
             var name = new Label
             {
                 Text = s.DisplayName, Font = Theme.Heading, ForeColor = Theme.Ink, BackColor = Theme.Card,
-                AutoEllipsis = true, Location = new Point(52, 14), Size = new Size(150, 22)
+                AutoEllipsis = true, Location = new Point(52, 14), Size = new Size(134, 22)
             };
+            var unpin = new Label
+            {
+                Text = "\u00D7", Font = Theme.Heading, ForeColor = Theme.InkFaint, BackColor = Theme.Card, Cursor = Cursors.Hand,
+                TextAlign = ContentAlignment.MiddleCenter, Location = new Point(188, 6), Size = new Size(20, 20),
+            };
+            unpin.Click += (_, _) => TogglePin(s.ProcessName);
+            _tips.SetToolTip(unpin, "Unpin");
             var state = new Label
             {
                 Text = _heardTwice.Contains(s.Pid) ? LayoutText(s.Pid) : $"{LayoutText(s.Pid)}, {(s.Playing ? "playing" : "idle")}",
                 Font = Theme.BodySmall, ForeColor = processed ? Theme.Good : Theme.InkMuted, BackColor = Theme.Card,
                 Location = new Point(52, 40), Size = new Size(150, 20)
             };
-            card.Controls.AddRange(new Control[] { icon, name, state });
+            card.Controls.AddRange(new Control[] { icon, name, state, unpin });
             foreach (Control c in new Control[] { card, icon, name, state })
                 c.Click += (_, _) => Edit(s);
             return card;
         }
 
-        private void AllList_DrawSubItem(object? sender, DrawListViewSubItemEventArgs e)
+        /// <summary>One line of All sources: click to edit; the "Pin" area pins it to the cards above.</summary>
+        private Control MakeRow(AudioSource s, int index)
         {
-            if (e.Item is not { Tag: AudioSource s } item) return;
-            var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            bool processed = _pipelines.ContainsKey(s.Pid);
+            var row = new SourceRow { Size = new Size(_allList.ContentWidth, 34) };
+            Rectangle PinRect() => new(row.Width - 206, 0, 60, row.Height);
+            row.Paint += (_, e) =>
+            {
+                var g = e.Graphics;
+                var bounds = row.ClientRectangle;
+                bool processed = _pipelines.ContainsKey(s.Pid), pinned = _pinned.Contains(s.ProcessName);
+                using (var back = new SolidBrush(row.Hover ? Theme.SageTint : index % 2 == 0 ? Theme.Card : Theme.Window))
+                    g.FillRectangle(back, bounds);
 
-            using (var back = new SolidBrush(item.Selected ? Theme.SageTint : item.Index % 2 == 0 ? Theme.Card : Theme.Window))
-                g.FillRectangle(back, e.Bounds);
+                var iconRect = new Rectangle(8, (bounds.Height - 24) / 2, 24, 24);
+                if (_icons.Images.ContainsKey(s.ProcessName))
+                    g.DrawImage(_icons.Images[s.ProcessName]!, iconRect);
 
-            var iconRect = new Rectangle(e.Bounds.X + 8, e.Bounds.Y + (e.Bounds.Height - 24) / 2, 24, 24);
-            if (_icons.Images.ContainsKey(s.ProcessName))
-                g.DrawImage(_icons.Images[s.ProcessName]!, iconRect);
+                var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+                TextRenderer.DrawText(g, s.DisplayName, Theme.Body, new Rectangle(iconRect.Right + 12, 0, PinRect().X - iconRect.Right - 20, bounds.Height),
+                    Theme.Ink, flags | TextFormatFlags.Left);
+                TextRenderer.DrawText(g, pinned ? "Pinned" : "Pin", Theme.BodySmall, PinRect(), pinned ? Theme.Sage : Theme.InkFaint,
+                    flags | TextFormatFlags.HorizontalCenter);
+                TextRenderer.DrawText(g, processed ? LayoutText(s.Pid) : s.Playing ? "Playing" : "Idle", Theme.BodySmall,
+                    new Rectangle(bounds.Right - 140, 0, 128, bounds.Height), processed ? Theme.Good : Theme.InkFaint, flags | TextFormatFlags.Right);
+            };
+            row.MouseClick += (_, e) =>
+            {
+                if (PinRect().Contains(e.Location)) TogglePin(s.ProcessName);
+                else Edit(s);
+            };
+            return row;
+        }
 
-            var textRect = new Rectangle(iconRect.Right + 12, e.Bounds.Y, e.Bounds.Width - iconRect.Right - 150, e.Bounds.Height);
-            TextRenderer.DrawText(g, item.Text, Theme.Body, textRect, Theme.Ink,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        private sealed class SourceRow : Control
+        {
+            public bool Hover { get; private set; }
 
-            var stateRect = new Rectangle(e.Bounds.Right - 140, e.Bounds.Y, 128, e.Bounds.Height);
-            TextRenderer.DrawText(g, processed ? LayoutText(s.Pid) : s.Playing ? "Playing" : "Idle", Theme.BodySmall, stateRect,
-                processed ? Theme.Good : Theme.InkFaint, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            public SourceRow()
+            {
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                Margin = Padding.Empty;
+                Cursor = Cursors.Hand;
+            }
+
+            protected override void OnMouseEnter(EventArgs e) { Hover = true; Invalidate(); base.OnMouseEnter(e); }
+            protected override void OnMouseLeave(EventArgs e) { Hover = false; Invalidate(); base.OnMouseLeave(e); }
         }
 
         // ---------------- Processing ----------------
@@ -545,6 +556,7 @@ namespace MKei
                 {
                     if (LoadSavedLayout(name) != ChannelLayout.Original) _appsWithSavedLayout.Add(name);
                     if (Reg.Int(AppKey(name), "LeftoverRoute", 0) != 0) _leftoverRoutes.Add(name);
+                    if (Reg.Int(AppKey(name), "Pinned", 0) != 0) _pinned.Add(name);
                 }
             }
             catch { }
