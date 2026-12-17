@@ -43,6 +43,17 @@ Microphone settings and routing are saved per microphone, and routed mics come b
 - The Settings menu shows the version of the running app.
 - Settings are stored in the registry under `HKCU\Software\MKei`, so they carry over when you update to a new build.
 
+## Streaming and screen sharing
+
+When you share your **whole screen** in Discord (Go Live) or capture desktop audio in OBS, viewers can hear processed apps **twice**. Screen sharing records every app on the PC whatever device it plays to, so it picks up both the app's original audio (parked on the cable) and MKei's processed copy. Windows gives MKei no way to hide either copy.
+
+To avoid it, do one of these while streaming:
+
+- **Share the app's window** instead of the whole screen. Discord then records only that app, once (its original sound, without MKei's effects).
+- Click **All off** in MKei. Apps play normally and are heard once; **Turn on** brings your settings back afterwards.
+
+Your routed microphone isn't affected: it is sent in a way screen sharing doesn't record, so viewers hear it only through your Discord mic.
+
 ## Themes
 
 MKei's default look, **Futaba**, is an early-2000s anime-imageboard skin, with Hyou-chan as the Apps-page mascot and Kasane Teto (official illustration by 線, used under her non-commercial character guidelines) on the Microphones page. You can replace either one with your own image under **Settings → Mascot → Apps page / Microphones page**. Uploads are kept in `%APPDATA%\MKei\Mascot`, so they survive restarts and updates. **Nocturne** (the previous dark look) and **Sakura** (a pastel pink forum skin) are also built in. Switch between them with **Settings → Theme**. MKei restarts to apply the change.
